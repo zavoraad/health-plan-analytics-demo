@@ -1,0 +1,13 @@
+# Databricks Apps configuration.
+# Build the frontend first (`npm run build` → ./dist); FastAPI serves it in prod.
+command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+env:
+  - name: PYTHONPATH
+    value: "backend"
+  # Warehouse that runs the aggregate queries.
+  - name: DATABRICKS_WAREHOUSE_ID
+    value: "4b9b953939869799"
+  # Genie Space backing the Ask Genie panel.
+  - name: GENIE_SPACE_ID
+    value: "01f117dad52a14098f4f6b2153480c07"

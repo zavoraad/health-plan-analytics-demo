@@ -1,0 +1,62 @@
+import { useState } from "react";
+import Header from "./components/Header";
+import GeniePanel from "./components/GeniePanel";
+import KpiCard from "./components/KpiCard";
+import Sidebar from "./components/Sidebar";
+import { api } from "./lib/api";
+import { useApi } from "./lib/useApi";
+import Costs from "./views/Costs";
+import Overview from "./views/Overview";
+import Quality from "./views/Quality";
+import Utilization from "./views/Utilization";
+
+export type View = "overview" | "utilization" | "costs" | "quality";
+
+const TITLES: Record<View, string> = {
+  overview: "Plan Overview",
+  utilization: "Utilization",
+  costs: "Costs",
+  quality: "Quality",
+};
+
+export default function App() {
+  const [view, setView] = useState<View>("overview");
+  const [genieOpen, setGenieOpen] = useState(false);
+  const { data: kpis, loading } = useApi(api.kpis);
+
+  return (
+    <div className="flex h-screen overflow-hidden">
+      <Sidebar
+        view={view}
+        setView={setView}
+        genieOpen={genieOpen}
+        setGenieOpen={setGenieOpen}
+      />
+
+      <div className="flex flex-1 flex-col overflow-hidden">
+        <Header title={TITLES[view]} />
+
+        <main className="flex-1 overflow-y-auto p-8">
+          {/* KPI strip shows on every view for at-a-glance context */}
+          <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
+            {loading
+              ? Array.from({ length: 5 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="card h-[104px] animate-pulse bg-oat-light"
+                  />
+                ))
+              : (kpis ?? []).map((kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
+          </div>
+
+          {view === "overview" && <Overview />}
+          {view === "utilization" && <Utilization />}
+          {view === "costs" && <Costs />}
+          {view === "quality" && <Quality />}
+        </main>
+      </div>
+
+      {genieOpen && <GeniePanel onClose={() => setGenieOpen(false)} />}
+    </div>
+  );
+}

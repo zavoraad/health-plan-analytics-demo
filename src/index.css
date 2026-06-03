@@ -1,0 +1,29 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-oat-light text-navy-900 font-sans antialiased;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-oat-medium bg-white p-5 shadow-sm;
+  }
+  .card-title {
+    @apply text-sm font-semibold text-slate;
+  }
+}
+
+/* Recharts focus outline cleanup */
+.recharts-wrapper:focus,
+.recharts-surface:focus {
+  outline: none;
+}
