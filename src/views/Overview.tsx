@@ -11,6 +11,7 @@ import {
   YAxis,
 } from "recharts";
 import ChartCard from "../components/ChartCard";
+import MlrCard from "../components/MlrCard";
 import { api } from "../lib/api";
 import { useApi } from "../lib/useApi";
 
@@ -20,8 +21,16 @@ export default function Overview() {
   const { data, loading, error } = useApi(api.overview);
   const err = error ? "Failed to load" : null;
 
+  // Average monthly total PMPM across the displayed window = medical cost PMPM.
+  const trend = data?.pmpmTrend ?? [];
+  const costPmpm = trend.length
+    ? trend.reduce((s, d) => s + d.total, 0) / trend.length
+    : 0;
+
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <MlrCard costPmpm={costPmpm} loading={loading} />
+
       <ChartCard
         title="Total PMPM Trend"
         subtitle="All-in allowed cost per member per month"

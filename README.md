@@ -60,6 +60,7 @@ npm run dev   # http://localhost:5173  (proxies /api → :8800)
 | Ask Genie | ✅ Real — live Genie Space conversation API |
 | **Pharmacy cost bucket** | ➖ Not in source (medical claims only) — cost mix is IP/OP/Professional |
 | **MLR KPI** | ↪️ Replaced with **Claim Denial Rate** — true MLR needs premium/enrollment data not in this catalog |
+| **MLR (Overview)** | ➕ Interactive card: `(Premium − Costs) ÷ Premium × 100`, with premium set by a $400–$800 slider (assumption — no premium in source); Costs is the real medical PMPM |
 | **HEDIS / CMS Star** | ↪️ Quality view uses **claims-integrity** metrics (denials, readmissions, ALOS) — no HEDIS/Star tables in source |
 
 > To restore a true **MLR** or **HEDIS/Star** view, point me at a premium/
