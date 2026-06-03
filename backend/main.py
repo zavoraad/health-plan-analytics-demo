@@ -47,7 +47,10 @@ def user_client(request: Request) -> WorkspaceClient:
     token = request.headers.get("x-forwarded-access-token")
     if token:
         host = os.environ.get("DATABRICKS_HOST") or db.local_client().config.host
-        return WorkspaceClient(host=host, token=token)
+        # Force PAT so the SDK ignores the app SP's ambient OAuth env vars
+        # (DATABRICKS_CLIENT_ID/SECRET) — otherwise Config rejects "more than
+        # one authorization method configured: oauth and pat".
+        return WorkspaceClient(host=host, token=token, auth_type="pat")
     return db.local_client()
 
 
