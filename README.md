@@ -65,10 +65,33 @@ npm run dev   # http://localhost:5173  (proxies /api → :8800)
 > To restore a true **MLR** or **HEDIS/Star** view, point me at a premium/
 > enrollment or quality-measure table and I'll join it.
 
-## Deploy as a Databricks App (later)
+## Deployed Databricks App
+
+Live at **health-plan-analytics-demo** in `e2-demo-field-eng`:
+https://health-plan-analytics-demo-1444828305810485.aws.databricksapps.com
+
+### Auth — on-behalf-of-user
+The app runs every query with the **viewer's own identity** via the forwarded
+`x-forwarded-access-token` header (`backend/main.py:user_client`). No service
+principal grants are needed — viewers only see data they can already access.
+Locally the backend falls back to the `e2-demo-west` CLI profile.
+
+User-auth scopes enabled on the app: `sql`, `dashboards.genie`.
+
+### Deploy / redeploy
+The frontend must be built and shipped alongside the backend (the Apps runtime
+runs only Python, not `npm`). `dist/` is gitignored, so deploy from a clean
+staged directory rather than the repo root:
+
 ```bash
-npm run build                 # emits ./dist (served by FastAPI in prod)
-databricks apps deploy        # uses app.yaml
+npm run build                         # -> ./dist
+STAGE=/tmp/hp-app-deploy              # clean dir: backend/ dist/ app.yaml requirements.txt
+rm -rf "$STAGE" && mkdir -p "$STAGE"
+cp -R backend dist "$STAGE"/ && cp app.yaml requirements.txt "$STAGE"/
+
+WS=/Workspace/Users/<you>/apps/health-plan-analytics-demo
+databricks sync "$STAGE" "$WS" --profile e2-demo-west --full
+databricks apps deploy health-plan-analytics-demo --source-code-path "$WS" --profile e2-demo-west
 ```
-Attach the SQL warehouse and Genie Space as app resources, and the injected
-service-principal credentials replace the local CLI profile automatically.
+
+To grant other users access: `databricks apps set-permissions` (CAN_USE).

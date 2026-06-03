@@ -1,5 +1,5 @@
 """Genie Space client — proxies natural-language questions to the configured
-Genie Space and normalizes the response (text + optional result table).
+Genie Space (as the viewer) and normalizes the response (text + optional table).
 """
 
 from __future__ import annotations
@@ -7,15 +7,12 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from db import client
-
 # Genie Space ID from the room URL:
 # .../genie/rooms/01f117dad52a14098f4f6b2153480c07
 SPACE_ID = os.getenv("GENIE_SPACE_ID", "01f117dad52a14098f4f6b2153480c07")
 
 
 def _extract_table(w, conversation_id: str, message_id: str) -> dict | None:
-    """Best-effort fetch of a query attachment's result rows."""
     try:
         res = w.genie.get_message_query_result(SPACE_ID, conversation_id, message_id)
     except Exception:
@@ -25,18 +22,16 @@ def _extract_table(w, conversation_id: str, message_id: str) -> dict | None:
         return None
     cols = [c.name for c in sr.manifest.schema.columns]
     rows = sr.result.data_array or []
-    return {"columns": cols, "rows": rows[:100]}  # cap for display
+    return {"columns": cols, "rows": rows[:100]}
 
 
-def ask(message: str, conversation_id: str | None = None) -> dict[str, Any]:
-    w = client()
+def ask(w, message: str, conversation_id: str | None = None) -> dict[str, Any]:
     if conversation_id:
         msg = w.genie.create_message_and_wait(SPACE_ID, conversation_id, message)
     else:
         msg = w.genie.start_conversation_and_wait(SPACE_ID, message)
 
-    conv_id = msg.conversation_id
-    msg_id = msg.id
+    conv_id, msg_id = msg.conversation_id, msg.id
     text_parts: list[str] = []
     table: dict | None = None
 
