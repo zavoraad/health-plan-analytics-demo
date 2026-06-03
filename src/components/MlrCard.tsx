@@ -81,16 +81,16 @@ export default function MlrCard({
         </div>
         <input
           type="range"
-          min={400}
-          max={800}
+          min={350}
+          max={700}
           step={5}
           value={premium}
           onChange={(e) => setPremium(Number(e.target.value))}
           className="w-full accent-lava"
         />
         <div className="flex justify-between text-[11px] text-slate">
-          <span>$400</span>
-          <span>$800</span>
+          <span>$350</span>
+          <span>$700</span>
         </div>
       </div>
     </div>
