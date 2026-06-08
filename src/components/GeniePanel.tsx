@@ -15,7 +15,13 @@ const SUGGESTED = [
   "How many members are in each state?",
 ];
 
-export default function GeniePanel({ onClose }: { onClose: () => void }) {
+export default function GeniePanel({
+  onClose,
+  variant = "desktop",
+}: {
+  onClose: () => void;
+  variant?: "desktop" | "mobile";
+}) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,7 +55,13 @@ export default function GeniePanel({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <aside className="flex w-96 flex-col border-l border-oat-medium bg-white">
+    <aside
+      className={
+        variant === "mobile"
+          ? "fixed inset-0 z-50 flex w-full flex-col bg-white"
+          : "flex w-96 flex-col border-l border-oat-medium bg-white"
+      }
+    >
       <div className="flex items-center justify-between border-b border-oat-medium px-4 py-4">
         <div className="flex items-center gap-2">
           <Sparkles size={18} className="text-lava" />

@@ -16,7 +16,7 @@ from pathlib import Path
 from databricks.sdk import WorkspaceClient
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -248,5 +248,18 @@ def genie_ask(body: GenieAsk, request: Request):
 
 # --- Static frontend (production) -------------------------------------------
 _dist = Path(__file__).resolve().parent.parent / "dist"
+
+
+# The frontend is a single-page app. /mobile renders the phone-optimized shell
+# (path-routed client-side), so it must be served index.html too — StaticFiles'
+# html=True only does that for the "/" directory, not arbitrary paths.
+@app.get("/mobile")
+def mobile():
+    index = _dist / "index.html"
+    if index.exists():
+        return FileResponse(str(index))
+    return JSONResponse(status_code=404, content={"error": "frontend not built"})
+
+
 if _dist.exists():
     app.mount("/", StaticFiles(directory=str(_dist), html=True), name="static")
