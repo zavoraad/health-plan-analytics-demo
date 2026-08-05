@@ -56,6 +56,7 @@ export type ProviderHit = {
 export type ProviderService = {
   code: string;
   description: string | null;
+  excess: number;
   claims: number;
   avgCost: number;
   totalCost: number;
@@ -78,6 +79,8 @@ export type ProviderDetail = {
     avgCostPerClaim: number;
     codesAboveNational: number;
     codesAboveP75: number;
+    excessCost: number;
+    excessSharePct: number;
     peerRatio: number;
     tier: string;
   };
@@ -130,6 +133,15 @@ export type ProviderMemberList = {
   }[];
 };
 
+export type ProviderAnalysis = {
+  provider: string;
+  rate: string;
+  summary: string[];
+  findings: string[];
+  recommendations: string[];
+  savingsOpportunity: number;
+};
+
 export type ProviderLetter = {
   provider: string;
   rate: string;
@@ -171,6 +183,26 @@ export const api = {
     getJSON<ProviderMemberList>(
       `/api/siu/provider/${encodeURIComponent(provider)}/member-list`
     ),
+  siuAnalysis: (provider: string, rate: string) =>
+    getJSON<ProviderAnalysis>(
+      `/api/siu/provider/${encodeURIComponent(provider)}/analysis?rate=${rate}`
+    ),
+  siuProviderGenie: async (
+    provider: string,
+    message: string,
+    conversationId?: string
+  ): Promise<GenieResponse> => {
+    const res = await fetch(
+      `/api/siu/provider/${encodeURIComponent(provider)}/genie`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message, conversation_id: conversationId }),
+      }
+    );
+    if (!res.ok) throw new Error(`Genie error ${res.status}`);
+    return res.json();
+  },
   siuLetter: (provider: string, rate: string) =>
     getJSON<ProviderLetter>(
       `/api/siu/provider/${encodeURIComponent(provider)}/letter?rate=${rate}`

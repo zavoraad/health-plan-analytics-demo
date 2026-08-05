@@ -4,12 +4,14 @@ import {
   FileSearch,
   FileText,
   Layers,
+  PiggyBank,
   Receipt,
   Search,
   TrendingUp,
 } from "lucide-react";
 import InfoHint from "../components/InfoHint";
 import LetterModal from "../components/LetterModal";
+import ProviderGenie from "../components/ProviderGenie";
 import RiskPill from "../components/RiskPill";
 import SegmentedToggle from "../components/SegmentedToggle";
 import StatTile from "../components/StatTile";
@@ -22,12 +24,13 @@ import type { ProviderHit, ProviderService, RateKind } from "../lib/api";
 // they billed against national benchmarks, their individual claims, and their
 // member panel with risk scores (which is the case-mix context you need before
 // treating a cost variance as an outlier).
-export type SiuTab = "codes" | "claims" | "members";
+export type SiuTab = "codes" | "claims" | "members" | "genie";
 
 const TABS: { id: SiuTab; label: string }[] = [
   { id: "codes", label: "Codes & Variance" },
   { id: "claims", label: "Claims" },
   { id: "members", label: "Members" },
+  { id: "genie", label: "Ask Genie" },
 ];
 
 const RATES: { id: RateKind; label: string }[] = [
@@ -48,6 +51,8 @@ const HINTS = {
     "From member_risk_score: a member's total allowed amount ÷ the population median allowed amount. 1.0 = median member, 2.0 = twice the median. Higher panel risk can legitimately explain higher costs.",
   riskAdjusted:
     "Peer ratio ÷ average member risk score. If a provider bills 2x national with a 2x-sicker panel, this lands near 1.0 — suggesting case mix, not overbilling.",
+  savings:
+    "Excess vs. national average for this provider: Σ (provider avg cost − national avg cost) × claims, counting only codes billed ABOVE the national average. The theoretical opportunity if their costs came to benchmark — not a validated recovery amount, and case mix may explain part of it.",
 };
 
 export default function Siu({
@@ -207,7 +212,7 @@ export default function Siu({
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             <StatTile
               icon={Layers}
               tint="text-brand-blue"
@@ -223,6 +228,14 @@ export default function Siu({
               label="Total Cost"
               caption={`${usd(s.avgCostPerClaim)} per claim`}
               hint="Sum of provider_total_cost across all the provider's codes. Per-claim is that total ÷ total claims."
+            />
+            <StatTile
+              icon={PiggyBank}
+              tint="text-risk-med"
+              value={money(s.excessCost)}
+              label="Savings Opportunity"
+              caption={`${s.excessSharePct}% of total cost · ${s.codesAboveNational} codes`}
+              hint={HINTS.savings}
             />
             <StatTile
               icon={TrendingUp}
@@ -516,6 +529,14 @@ export default function Siu({
                   </>
                 )}
               </>
+            )}
+
+            {/* Negative margins let the dark assistant panel bleed to the
+                edges of the surrounding white card. */}
+            {tab === "genie" && (
+              <div className="-mx-5 -mb-5">
+                <ProviderGenie provider={detail.provider} rate={rate} />
+              </div>
             )}
 
             {tab === "members" && (

@@ -197,6 +197,9 @@ def siu_provider(provider: str, request: Request, rate: str = "procedure"):
     # Claim-weighted sums so the provider's peer ratio here matches the one the
     # dashboard computes in SQL — otherwise the two screens disagree on tier.
     w_provider, w_national = 0.0, 0.0
+    # Excess cost, same formula as the dashboard KPI: summed only over codes
+    # billed ABOVE the national average, so below-average codes don't net it out.
+    excess_cost = 0.0
     for r in rows:
         p_avg = float(r["provider_avg_cost"] or 0)
         n_avg = float(r["national_avg_cost"] or 0)
@@ -209,12 +212,15 @@ def siu_provider(provider: str, request: Request, rate: str = "procedure"):
         total_claims += p_claims
         w_provider += p_avg * p_claims
         w_national += n_avg * p_claims
+        code_excess = (p_avg - n_avg) * p_claims if p_avg > n_avg else 0.0
+        excess_cost += code_excess
         if variance is not None and variance > 0:
             above += 1
 
         services.append({
             "code": r["code"],
             "description": r.get("drg_description") or None,
+            "excess": round(code_excess, 2),
             "claims": p_claims,
             "avgCost": round(p_avg, 2),
             "totalCost": round(p_total, 2),
@@ -239,6 +245,12 @@ def siu_provider(provider: str, request: Request, rate: str = "procedure"):
             "avgCostPerClaim": round(total_cost / total_claims, 2) if total_claims else 0,
             "codesAboveNational": above,
             "codesAboveP75": sum(1 for s in services if s["aboveP75"]),
+            # Spend above the national benchmark for this provider — the
+            # savings opportunity if their costs were brought to benchmark.
+            "excessCost": round(excess_cost, 2),
+            "excessSharePct": (
+                round(excess_cost / total_cost * 100, 1) if total_cost else 0
+            ),
             "peerRatio": round(peer_ratio, 2),
             "tier": (
                 "High" if peer_ratio >= db.TIER_HIGH
@@ -537,6 +549,178 @@ def genie_ask(body: GenieAsk, request: Request):
         return genie.ask(user_client(request), body.message, body.conversation_id)
     except Exception as e:  # noqa: BLE001
         return JSONResponse(status_code=502, content={"error": str(e)})
+
+
+class ProviderAsk(BaseModel):
+    message: str | None = None
+    rate: str = "procedure"
+    conversation_id: str | None = None
+
+
+@app.post("/api/siu/provider/{provider}/genie")
+def siu_provider_genie(provider: str, body: ProviderAsk, request: Request):
+    """Chat with Genie about one provider.
+
+    The provider id and catalog are prepended so Genie keeps the subject in
+    scope; it writes and runs its own SQL from there. Keep questions focused —
+    broad multi-part prompts make Genie emit a single sprawling query that can
+    come back empty.
+    """
+    pid = "".join(ch for ch in provider if ch.isalnum())
+    if not pid or not (body.message or "").strip():
+        return JSONResponse(
+            status_code=400, content={"error": "provider and message are required"}
+        )
+
+    prompt = (
+        f"In {db.CATALOG}.{db.SCHEMA}, for servicing provider {pid} "
+        f"(claim_line.servicing_prvdr): {body.message.strip()}"
+    )
+    try:
+        return genie.ask(user_client(request), prompt, body.conversation_id)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse(status_code=502, content={"error": str(e)})
+
+
+@app.get("/api/siu/provider/{provider}/analysis")
+def siu_provider_analysis(provider: str, request: Request, rate: str = "procedure"):
+    """Deterministic narrative summary + recommended next steps.
+
+    Built from the same verified figures the UI already shows, NOT from an LLM.
+    The Genie space is a SQL analyst — it declines to give investigative
+    recommendations, and broad analytical prompts make it return misleading
+    empty results. So the summary is derived here where the numbers are known
+    to be right, and Genie handles the follow-up Q&A instead.
+    """
+    pid = "".join(ch for ch in provider if ch.isalnum())
+    if not pid:
+        return JSONResponse(status_code=400, content={"error": "invalid provider"})
+
+    detail = siu_provider(pid, request, rate)
+    if isinstance(detail, JSONResponse):
+        return detail
+
+    s = detail["summary"]
+    basis = "DRG" if rate == "drg" else "procedure"
+    top = sorted(
+        (v for v in detail["services"] if v["excess"] > 0),
+        key=lambda v: v["excess"],
+        reverse=True,
+    )[:5]
+
+    risk = siu_provider_members(pid, request)
+    risk = None if isinstance(risk, JSONResponse) else risk
+    avg_risk = (risk or {}).get("avgRisk")
+    risk_adj = round(s["peerRatio"] / avg_risk, 2) if avg_risk else None
+
+    # --- Summary ---
+    summary = [
+        f"Provider {pid} billed {s['codeCount']:,} distinct {basis} codes across "
+        f"{s['totalClaims']:,} claims, totalling ${s['totalCost']:,.0f} allowed "
+        f"(${s['avgCostPerClaim']:,.2f} per claim).",
+        f"Their claim-weighted cost runs {s['peerRatio']}× the national average "
+        f"for the same codes, placing them in the {s['tier'].lower()} risk tier. "
+        f"{s['codesAboveNational']:,} of {s['codeCount']:,} codes bill above the "
+        f"national average and {s['codesAboveP75']:,} exceed the national 75th "
+        f"percentile.",
+        f"Spend above benchmark totals ${s['excessCost']:,.0f}, or "
+        f"{s['excessSharePct']}% of this provider's allowed amount — the "
+        f"theoretical savings opportunity if their costs came to benchmark.",
+    ]
+    if risk and avg_risk:
+        summary.append(
+            f"Their panel of {risk['members']:,} members carries an average risk "
+            f"score of {avg_risk} against a population median of 1.0, with "
+            f"{risk['highRisk']:,} members at 2× or higher risk. Adjusting the "
+            f"peer ratio for case mix gives {risk_adj}×."
+        )
+
+    # --- Findings ---
+    findings = []
+    if top:
+        v = top[0]
+        label = v["code"] + (f" — {v['description']}" if v.get("description") else "")
+        findings.append(
+            f"Code {label} is the single largest contributor: {v['claims']:,} "
+            f"claims at ${v['avgCost']:,.2f} versus a national average of "
+            f"${v['nationalAvgCost']:,.2f} ({v['variancePct']:+.1f}%), "
+            f"${v['excess']:,.0f} of excess."
+        )
+        concentration = sum(v["excess"] for v in top)
+        if s["excessCost"]:
+            findings.append(
+                f"The top {len(top)} codes account for "
+                f"${concentration:,.0f} ({concentration / s['excessCost'] * 100:.0f}%) "
+                f"of total excess — the variance is concentrated, not spread evenly."
+            )
+    if s["codeCount"]:
+        share = s["codesAboveP75"] / s["codeCount"] * 100
+        findings.append(
+            f"{share:.0f}% of this provider's codes bill above the national 75th "
+            f"percentile."
+            + (
+                " That is a broad pattern rather than a few outlier codes."
+                if share >= 40
+                else " That is a limited subset of their billing."
+            )
+        )
+    if risk_adj is not None:
+        findings.append(
+            f"Risk-adjusted peer ratio is {risk_adj}×"
+            + (
+                ", so case mix does not explain the variance."
+                if risk_adj >= db.TIER_MED
+                else ", so the raw variance is largely explained by a sicker-"
+                "than-median member panel."
+            )
+        )
+
+    # --- Recommendations ---
+    recs = []
+    if top:
+        codes = ", ".join(v["code"] for v in top[:3])
+        recs.append(
+            f"Pull and review the source claims for codes {codes} — the largest "
+            f"excess contributors — to confirm documentation supports the billed "
+            f"level of service."
+        )
+    if risk_adj is not None and risk_adj < db.TIER_MED:
+        recs.append(
+            "Before escalating, note the panel is sicker than median; consider "
+            "comparing this provider against a specialty- and acuity-matched peer "
+            "group rather than the national average."
+        )
+    else:
+        recs.append(
+            "Compare against a specialty-matched peer group to rule out that the "
+            "national average is the wrong benchmark for this provider's mix."
+        )
+    recs.append(
+        f"Send the peer-variance notification letter to open a documented dialogue "
+        f"and give the provider 30 days to supply clinical context."
+    )
+    if s["totalClaims"] < 100:
+        recs.append(
+            f"Treat the ratio cautiously: only {s['totalClaims']:,} claims, so a "
+            f"handful of high-cost services can move it materially."
+        )
+    recs.append(
+        "Check whether the same pattern appears in adjacent periods, to separate "
+        "a persistent billing practice from a one-off."
+    )
+    recs.append(
+        "Use the chat below to interrogate the underlying claims, members, and "
+        "denials for this provider before deciding whether to escalate."
+    )
+
+    return {
+        "provider": pid,
+        "rate": rate,
+        "summary": summary,
+        "findings": findings,
+        "recommendations": recs,
+        "savingsOpportunity": s["excessCost"],
+    }
 
 
 # --- Static frontend (production) -------------------------------------------
