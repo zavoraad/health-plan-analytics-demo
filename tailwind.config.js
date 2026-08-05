@@ -4,30 +4,32 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Databricks brand palette
-        lava: {
-          DEFAULT: "#FF3621",
-          600: "#FF3621",
-          700: "#D9300F",
+        // FWA Shield palette (sampled from the reference app)
+        ink: "#1A2035", // headings, primary text
+        muted: "#5A6474", // labels, secondary text
+        canvas: "#F4F6F9", // page background
+        rail: {
+          from: "#0D1B2A", // sidebar gradient top
+          to: "#1A2A4A", // sidebar gradient bottom
+          accent: "#4FC3F7", // active nav / focus
         },
-        navy: {
-          900: "#0B2026",
-          800: "#13313A",
-          700: "#1B4049",
+        risk: {
+          high: "#C62828",
+          med: "#E65100",
+          low: "#2E7D32",
         },
-        oat: {
-          light: "#F9F7F4",
-          medium: "#EEEDE9",
+        brand: {
+          blue: "#1565C0",
+          teal: "#00838F",
+          purple: "#6A1B9A",
         },
-        // Supporting data-viz palette
-        teal: "#0E7C86",
-        amber: "#F2A93B",
-        green: "#1CA876",
-        slate: "#5A7682",
       },
       fontFamily: {
-        sans: ["DM Sans", "system-ui", "sans-serif"],
-        mono: ["DM Mono", "monospace"],
+        sans: ["Inter", "Roboto", "Helvetica", "Arial", "sans-serif"],
+        mono: ["DM Mono", "ui-monospace", "monospace"],
+      },
+      borderRadius: {
+        card: "16px",
       },
     },
   },

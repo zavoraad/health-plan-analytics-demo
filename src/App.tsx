@@ -1,62 +1,58 @@
 import { useState } from "react";
-import Header from "./components/Header";
 import GeniePanel from "./components/GeniePanel";
-import KpiCard from "./components/KpiCard";
-import Sidebar from "./components/Sidebar";
-import { api } from "./lib/api";
-import { useApi } from "./lib/useApi";
-import Costs from "./views/Costs";
-import Overview from "./views/Overview";
-import Quality from "./views/Quality";
-import Utilization from "./views/Utilization";
+import Shell from "./components/Shell";
+import Dashboard from "./views/Dashboard";
+import Siu from "./views/Siu";
+import type { RateKind } from "./lib/api";
 
-export type View = "overview" | "utilization" | "costs" | "quality";
+export type Page = "dashboard" | "siu";
 
-const TITLES: Record<View, string> = {
-  overview: "Plan Overview",
-  utilization: "Utilization",
-  costs: "Costs",
-  quality: "Quality",
+const TITLES: Record<Page, { title: string; subtitle: string }> = {
+  dashboard: {
+    title: "FWA Dashboard",
+    subtitle: "Fraud, Waste & Abuse detection overview",
+  },
+  siu: {
+    title: "SIU Workbench",
+    subtitle: "Special Investigations Unit · provider cost benchmarking",
+  },
 };
 
 export default function App() {
-  const [view, setView] = useState<View>("overview");
+  const [page, setPage] = useState<Page>("dashboard");
   const [genieOpen, setGenieOpen] = useState(false);
-  const { data: kpis, loading } = useApi(api.kpis);
+  // Benchmark basis is shared across both pages so a drill-down keeps context.
+  const [rate, setRate] = useState<RateKind>("procedure");
+  const [handoff, setHandoff] = useState<string | null>(null);
+
+  // "Investigate" on the dashboard jumps to SIU with that provider preloaded.
+  const inspect = (provider: string) => {
+    setHandoff(provider);
+    setPage("siu");
+  };
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      <Sidebar
-        view={view}
-        setView={setView}
-        genieOpen={genieOpen}
-        setGenieOpen={setGenieOpen}
-      />
-
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <Header title={TITLES[view]} />
-
-        <main className="flex-1 overflow-y-auto p-8">
-          {/* KPI strip shows on every view for at-a-glance context */}
-          <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
-            {loading
-              ? Array.from({ length: 5 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="card h-[104px] animate-pulse bg-oat-light"
-                  />
-                ))
-              : (kpis ?? []).map((kpi) => <KpiCard key={kpi.id} kpi={kpi} />)}
-          </div>
-
-          {view === "overview" && <Overview />}
-          {view === "utilization" && <Utilization />}
-          {view === "costs" && <Costs />}
-          {view === "quality" && <Quality />}
-        </main>
-      </div>
+    <>
+      <Shell
+        page={page}
+        setPage={setPage}
+        title={TITLES[page].title}
+        subtitle={TITLES[page].subtitle}
+        onGenie={() => setGenieOpen(true)}
+      >
+        {page === "dashboard" ? (
+          <Dashboard rate={rate} setRate={setRate} onInspect={inspect} />
+        ) : (
+          <Siu
+            rate={rate}
+            setRate={setRate}
+            handoff={handoff}
+            clearHandoff={() => setHandoff(null)}
+          />
+        )}
+      </Shell>
 
       {genieOpen && <GeniePanel onClose={() => setGenieOpen(false)} />}
-    </div>
+    </>
   );
 }

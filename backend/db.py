@@ -1,8 +1,13 @@
-"""Data access layer for the Health Plan demo.
+"""Data access layer for the FWA (Fraud, Waste & Abuse) detection app.
 
-All queries are AGGREGATES — they GROUP BY in the warehouse and return tiny
-result sets. The large claim tables (112M+ rows) are NEVER fetched in full.
-Results are cached in-memory with a TTL so the dashboard renders instantly.
+Everything reads hls_healthcare.aaron_zavora_claims_demo.cost_percentile_reference
+— one row per (provider, code_type, code) holding the provider's own cost stats
+next to national benchmarks.
+
+All dashboard queries are AGGREGATES — they GROUP BY in the warehouse and return
+tiny result sets; the 78M-row table is NEVER fetched in full. Results are cached
+in-memory with a TTL so the dashboard renders instantly. The one non-aggregate
+query is a single provider's full row set, which is bounded (avg ~87 rows).
 
 Auth: on-behalf-of-user. Every query runs with the viewer's identity via a
 WorkspaceClient built from the forwarded user token (see main.user_client).
@@ -17,47 +22,14 @@ import time
 from typing import Any, Callable
 
 from databricks.sdk import WorkspaceClient
-from databricks.sdk.service.sql import StatementState
+from databricks.sdk.service.sql import StatementParameterListItem, StatementState
 
 # --- Configuration ---------------------------------------------------------
 CATALOG = "hls_healthcare"
 SCHEMA = "aaron_zavora_claims_demo"
 TBL = f"{CATALOG}.{SCHEMA}"
-WAREHOUSE_ID = os.getenv("DATABRICKS_WAREHOUSE_ID", "4b9b953939869799")
+WAREHOUSE_ID = os.getenv("DATABRICKS_WAREHOUSE_ID", "9d8a677b3c55b8a7")
 PROFILE = os.getenv("DATABRICKS_CONFIG_PROFILE", "e2-demo-west")
-
-# Analysis window: the last 6 months of "clean" claims data (runout complete).
-CUR_START, CUR_END = "2009-07-01", "2009-12-31"
-YEAR_START, YEAR_END = "2009-01-01", "2009-12-31"
-
-DISPLAY_MONTHS = ["2009-07", "2009-08", "2009-09", "2009-10", "2009-11", "2009-12"]
-MONTH_LABEL = {
-    "2009-01": "Jan", "2009-02": "Feb", "2009-03": "Mar", "2009-04": "Apr",
-    "2009-05": "May", "2009-06": "Jun", "2009-07": "Jul", "2009-08": "Aug",
-    "2009-09": "Sep", "2009-10": "Oct", "2009-11": "Nov", "2009-12": "Dec",
-}
-
-SRC_LABEL = {"INP": "Inpatient", "OUTP": "Outpatient", "CAR": "Professional"}
-
-CHAPTER_CASE = """
-CASE
-  WHEN dx LIKE 'V%' THEN 'Preventive / Screening'
-  WHEN dx LIKE 'E%' THEN 'External Causes'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 1 AND 139 THEN 'Infectious Disease'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 140 AND 239 THEN 'Oncology / Neoplasms'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 240 AND 279 THEN 'Endocrine / Metabolic'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 290 AND 319 THEN 'Behavioral Health'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 320 AND 389 THEN 'Neurological / Sensory'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 390 AND 459 THEN 'Cardiovascular'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 460 AND 519 THEN 'Respiratory'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 520 AND 579 THEN 'Digestive'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 580 AND 629 THEN 'Genitourinary / Renal'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 710 AND 739 THEN 'Musculoskeletal'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 780 AND 799 THEN 'Symptoms / Ill-defined'
-  WHEN TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 800 AND 999 THEN 'Injury / Poisoning'
-  ELSE 'Other'
-END
-"""
 
 # Local-dev fallback client (no forwarded token outside Databricks Apps).
 _local_client: WorkspaceClient | None = None
@@ -73,10 +45,25 @@ def local_client() -> WorkspaceClient:
     return _local_client
 
 
-def run_sql(w: WorkspaceClient, sql: str) -> list[dict[str, Any]]:
-    """Execute an aggregate SQL statement and return rows as dicts."""
+def run_sql(
+    w: WorkspaceClient,
+    sql: str,
+    params: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Execute an aggregate SQL statement and return rows as dicts.
+
+    `params` are bound server-side as named markers (:name) — use it for
+    anything derived from user input rather than interpolating into `sql`.
+    """
     resp = w.statement_execution.execute_statement(
-        warehouse_id=WAREHOUSE_ID, statement=sql, wait_timeout="50s"
+        warehouse_id=WAREHOUSE_ID,
+        statement=sql,
+        wait_timeout="50s",
+        parameters=(
+            [StatementParameterListItem(name=k, value=v) for k, v in params.items()]
+            if params
+            else None
+        ),
     )
     while resp.status and resp.status.state in (
         StatementState.PENDING,
@@ -112,98 +99,150 @@ def cached(key: str, producer: Callable[[], Any]) -> Any:
     return value
 
 
-# --- Aggregate queries (each takes the viewer's WorkspaceClient) -----------
-def q_members(w):
-    return int(run_sql(w, f"SELECT COUNT(*) AS n FROM {TBL}.member")[0]["n"])
+# --- SIU: provider cost benchmarking --------------------------------------
+# cost_percentile_reference is one row per (provider, code_type, code) with the
+# provider's own cost stats alongside national benchmarks. 78M rows overall, but
+# bounded per provider (avg ~87, max ~5.6k), so fetching a single provider's
+# full set is cheap. code_type is 'DRG' or 'PROCEDURE'.
+REF = f"{TBL}.cost_percentile_reference"
 
 
-def q_monthly_by_src(w):
+# Tiers are cut on the observed distribution of provider peer ratio — the
+# claim-weighted ratio of a provider's own avg cost to the national avg for the
+# same codes. For procedures: p50=1.11, p75=1.23, p95=1.54. Cutting at 1.55 /
+# 1.23 makes "High" the genuine top ~5% rather than a round guess, and keeps the
+# tier consistent with the metric the outlier worklist ranks on.
+TIER_HIGH, TIER_MED = 1.55, 1.23
+MIN_CODES = 10  # ignore providers with too few codes to rank meaningfully
+
+
+def q_fwa_totals(w, code_type: str):
     return run_sql(w, f"""
-        SELECT date_format(srv_strt_dt,'yyyy-MM') AS month, clm_src,
-               COUNT(*) AS claims, ROUND(SUM(clm_allowed_amt)) AS allowed
-        FROM {TBL}.claim_header
-        WHERE srv_strt_dt BETWEEN DATE'{YEAR_START}' AND DATE'{YEAR_END}'
-        GROUP BY 1, 2
-    """)
+        SELECT COUNT(DISTINCT provider) AS providers,
+               COUNT(*)                 AS code_rows,
+               SUM(provider_claim_count) AS claims,
+               SUM(provider_total_cost)  AS cost,
+               SUM(CASE WHEN provider_avg_cost > national_percentile_75
+                        THEN 1 ELSE 0 END) AS above_p75,
+               SUM(CASE WHEN provider_avg_cost > national_avg_cost
+                        THEN (provider_avg_cost - national_avg_cost) * provider_claim_count
+                        ELSE 0 END) AS excess_cost
+        FROM {REF}
+        WHERE code_type = :code_type
+    """, {"code_type": code_type})
 
 
-def q_cost_drivers(w):
+def q_fwa_tiers(w, code_type: str):
     return run_sql(w, f"""
-        SELECT {CHAPTER_CASE} AS category,
-               ROUND(SUM(amt)) AS allowed, COUNT(*) AS claims
-        FROM (
-            SELECT ICD9_DGNS_CDS[0] AS dx, clm_allowed_amt AS amt
-            FROM {TBL}.claim_header
-            WHERE srv_strt_dt BETWEEN DATE'{CUR_START}' AND DATE'{CUR_END}'
-              AND size(ICD9_DGNS_CDS) > 0
+        WITH p AS (
+            SELECT provider,
+                   SUM(provider_avg_cost * provider_claim_count)
+                     / SUM(provider_claim_count) AS p_avg,
+                   SUM(national_avg_cost * provider_claim_count)
+                     / SUM(provider_claim_count) AS n_avg,
+                   SUM(provider_total_cost) AS cost
+            FROM {REF}
+            WHERE code_type = :code_type
+            GROUP BY provider
+            HAVING COUNT(*) >= {MIN_CODES}
+               AND SUM(provider_claim_count) > 0
         )
-        GROUP BY category ORDER BY allowed DESC LIMIT 8
-    """)
+        SELECT CASE WHEN p_avg / NULLIF(n_avg, 0) >= {TIER_HIGH} THEN 'High'
+                    WHEN p_avg / NULLIF(n_avg, 0) >= {TIER_MED}  THEN 'Medium'
+                    ELSE 'Low' END AS tier,
+               COUNT(*) AS providers, SUM(cost) AS cost
+        FROM p GROUP BY 1
+    """, {"code_type": code_type})
 
 
-def q_denial_reasons(w):
+def q_fwa_top_codes(w, code_type: str, limit: int = 8):
+    """Codes with the most excess spend vs. the national average."""
     return run_sql(w, f"""
-        SELECT COALESCE(NULLIF(denial_reason,''),'Other') AS reason, COUNT(*) AS n
-        FROM {TBL}.claim_line
-        WHERE paid_status = 'DENIED'
-        GROUP BY 1 ORDER BY n DESC LIMIT 6
-    """)
+        SELECT code,
+               COUNT(DISTINCT provider) AS providers,
+               SUM(provider_claim_count) AS claims,
+               SUM((provider_avg_cost - national_avg_cost) * provider_claim_count) AS excess
+        FROM {REF}
+        WHERE code_type = :code_type AND provider_avg_cost > national_avg_cost
+        GROUP BY code ORDER BY excess DESC LIMIT {int(limit)}
+    """, {"code_type": code_type})
 
 
-def q_denial_overall(w):
-    rows = run_sql(w, f"SELECT paid_status, COUNT(*) AS n FROM {TBL}.claim_line GROUP BY paid_status")
-    by = {r["paid_status"]: int(r["n"]) for r in rows}
-    denied, paid = by.get("DENIED", 0), by.get("PAID", 0)
-    total = denied + paid
-    return {"denied": denied, "paid": paid, "rate": (denied / total * 100) if total else 0}
-
-
-def q_denial_monthly(w):
+def q_fwa_outliers(w, code_type: str, min_claims: int = 50, limit: int = 25):
+    """Highest peer-ratio providers — the Provider Analysis worklist."""
     return run_sql(w, f"""
-        SELECT date_format(h.srv_strt_dt,'yyyy-MM') AS month,
-               SUM(CASE WHEN l.paid_status='DENIED' THEN 1 ELSE 0 END) AS denied,
-               COUNT(*) AS total
-        FROM {TBL}.claim_line l
-        JOIN {TBL}.claim_header h ON l.clm_id = h.CLM_ID
-        WHERE h.srv_strt_dt BETWEEN DATE'{YEAR_START}' AND DATE'{YEAR_END}'
-        GROUP BY 1
-    """)
-
-
-def q_readmit_monthly(w):
-    return run_sql(w, f"""
-        WITH inp AS (
-            SELECT DESYNPUF_ID, srv_strt_dt AS adm,
-                   LAG(srv_end_dt) OVER (PARTITION BY DESYNPUF_ID ORDER BY srv_strt_dt) AS prev_dis
-            FROM {TBL}.claim_header
-            WHERE clm_src='INP' AND srv_strt_dt BETWEEN DATE'{YEAR_START}' AND DATE'{YEAR_END}'
+        WITH p AS (
+            SELECT provider,
+                   COUNT(*) AS codes,
+                   SUM(provider_claim_count) AS claims,
+                   SUM(provider_total_cost)  AS cost,
+                   SUM(CASE WHEN provider_avg_cost > national_percentile_75
+                            THEN 1 ELSE 0 END) AS hot,
+                   SUM(provider_avg_cost  * provider_claim_count)
+                     / SUM(provider_claim_count) AS p_avg,
+                   SUM(national_avg_cost  * provider_claim_count)
+                     / SUM(provider_claim_count) AS n_avg
+            FROM {REF}
+            WHERE code_type = :code_type
+            GROUP BY provider
+            HAVING SUM(provider_claim_count) >= {int(min_claims)}
+               AND COUNT(*) >= {MIN_CODES}
         )
-        SELECT date_format(adm,'yyyy-MM') AS month,
-               COUNT(*) AS admissions,
-               SUM(CASE WHEN prev_dis IS NOT NULL AND datediff(adm, prev_dis) BETWEEN 0 AND 30
-                        THEN 1 ELSE 0 END) AS readmits
-        FROM inp GROUP BY 1
-    """)
+        SELECT provider, codes, claims, cost, hot, p_avg, n_avg,
+               p_avg / NULLIF(n_avg, 0) AS peer_ratio
+        FROM p
+        ORDER BY peer_ratio DESC
+        LIMIT {int(limit)}
+    """, {"code_type": code_type})
 
 
-def q_alos_monthly(w):
+def q_provider_search(w, term: str, code_type: str, limit: int = 20):
+    """Providers whose id starts with `term`, ranked by claim volume."""
     return run_sql(w, f"""
-        SELECT date_format(srv_strt_dt,'yyyy-MM') AS month,
-               ROUND(AVG(CAST(bed_days AS DOUBLE)), 1) AS alos
-        FROM {TBL}.claim_header
-        WHERE clm_src='INP'
-          AND srv_strt_dt BETWEEN DATE'{YEAR_START}' AND DATE'{YEAR_END}'
-          AND bed_days RLIKE '^[0-9]+$'
-        GROUP BY 1
-    """)
+        SELECT provider,
+               SUM(provider_claim_count) AS claims,
+               SUM(provider_total_cost)  AS total_cost,
+               COUNT(*)                  AS codes
+        FROM {REF}
+        WHERE code_type = :code_type AND provider LIKE :pattern
+        GROUP BY provider
+        ORDER BY claims DESC
+        LIMIT {int(limit)}
+    """, {"code_type": code_type, "pattern": f"{term}%"})
+
+
+def q_provider_detail(w, provider: str, code_type: str):
+    """All rows for one provider — every code they billed, with benchmarks."""
+    return run_sql(w, f"""
+        SELECT code, provider_claim_count, provider_avg_cost, provider_total_cost,
+               national_claim_count, national_avg_cost, national_median_cost,
+               national_percentile_25, national_percentile_75
+        FROM {REF}
+        WHERE provider = :provider AND code_type = :code_type
+        ORDER BY provider_total_cost DESC
+    """, {"provider": provider, "code_type": code_type})
 
 
 # --- Cached accessors (cache is shared; aggregates are identical per viewer) ---
-def members(w): return cached("members", lambda: q_members(w))
-def monthly_by_src(w): return cached("monthly_by_src", lambda: q_monthly_by_src(w))
-def cost_drivers(w): return cached("cost_drivers", lambda: q_cost_drivers(w))
-def denial_reasons(w): return cached("denial_reasons", lambda: q_denial_reasons(w))
-def denial_overall(w): return cached("denial_overall", lambda: q_denial_overall(w))
-def denial_monthly(w): return cached("denial_monthly", lambda: q_denial_monthly(w))
-def readmit_monthly(w): return cached("readmit_monthly", lambda: q_readmit_monthly(w))
-def alos_monthly(w): return cached("alos_monthly", lambda: q_alos_monthly(w))
+def fwa_totals(w, code_type):
+    return cached(f"totals:{code_type}", lambda: q_fwa_totals(w, code_type))
+
+
+def fwa_tiers(w, code_type):
+    return cached(f"tiers:{code_type}", lambda: q_fwa_tiers(w, code_type))
+
+
+def fwa_top_codes(w, code_type):
+    return cached(f"topcodes:{code_type}", lambda: q_fwa_top_codes(w, code_type))
+
+
+def fwa_outliers(w, code_type):
+    return cached(f"outliers:{code_type}", lambda: q_fwa_outliers(w, code_type))
+
+
+def provider_search(w, term, code_type):
+    return cached(f"psearch:{code_type}:{term}", lambda: q_provider_search(w, term, code_type))
+
+
+def provider_detail(w, provider, code_type):
+    return cached(f"pdetail:{code_type}:{provider}", lambda: q_provider_detail(w, provider, code_type))

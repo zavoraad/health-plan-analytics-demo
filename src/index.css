@@ -9,20 +9,30 @@
     height: 100%;
   }
   body {
-    @apply bg-oat-light text-navy-900 font-sans antialiased;
+    @apply bg-canvas text-ink font-sans antialiased;
   }
 }
 
 @layer components {
+  /* FWA Shield card: 16px radius, hairline border, no shadow. */
   .card {
-    @apply rounded-xl border border-oat-medium bg-white p-5 shadow-sm;
+    @apply rounded-card border border-black/[0.08] bg-white p-5;
   }
   .card-title {
-    @apply text-sm font-semibold text-slate;
+    @apply text-sm font-semibold text-ink;
+  }
+  .card-sub {
+    @apply text-sm text-muted;
+  }
+  /* Uppercase tracked table headers. */
+  .th {
+    @apply px-4 py-3 text-xs font-bold uppercase tracking-[0.08em] text-muted;
+  }
+  .pill {
+    @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold;
   }
 }
 
-/* Recharts focus outline cleanup */
 .recharts-wrapper:focus,
 .recharts-surface:focus {
   outline: none;

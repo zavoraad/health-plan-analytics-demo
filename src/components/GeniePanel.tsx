@@ -59,17 +59,17 @@ export default function GeniePanel({
       className={
         variant === "mobile"
           ? "fixed inset-0 z-50 flex w-full flex-col bg-white"
-          : "flex w-96 flex-col border-l border-oat-medium bg-white"
+          : "flex w-96 flex-col border-l border-black/[0.08] bg-white"
       }
     >
-      <div className="flex items-center justify-between border-b border-oat-medium px-4 py-4">
+      <div className="flex items-center justify-between border-b border-black/[0.08] px-4 py-4">
         <div className="flex items-center gap-2">
-          <Sparkles size={18} className="text-lava" />
-          <span className="font-semibold text-navy-900">Ask Genie</span>
+          <Sparkles size={18} className="text-rail-accent" />
+          <span className="font-semibold text-ink">Ask Genie</span>
         </div>
         <button
           onClick={onClose}
-          className="rounded-md p-1 text-slate hover:bg-oat-light"
+          className="rounded-md p-1 text-muted hover:bg-canvas"
         >
           <X size={18} />
         </button>
@@ -78,11 +78,11 @@ export default function GeniePanel({
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4">
         {messages.length === 0 && (
           <>
-            <div className="rounded-lg bg-oat-light p-3 text-sm text-navy-800">
+            <div className="rounded-lg bg-canvas p-3 text-sm text-ink">
               👋 Ask a question about the claims data in plain language. Powered
               by your connected Genie Space.
             </div>
-            <p className="mt-5 mb-2 text-xs font-semibold uppercase tracking-wide text-slate">
+            <p className="mt-5 mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
               Try asking
             </p>
             <div className="flex flex-col gap-2">
@@ -90,7 +90,7 @@ export default function GeniePanel({
                 <button
                   key={p}
                   onClick={() => send(p)}
-                  className="rounded-lg border border-oat-medium px-3 py-2 text-left text-sm text-navy-800 transition-colors hover:border-lava hover:bg-lava/5"
+                  className="rounded-lg border border-black/[0.08] px-3 py-2 text-left text-sm text-ink transition-colors hover:border-rail-accent hover:bg-canvas"
                 >
                   {p}
                 </button>
@@ -105,8 +105,8 @@ export default function GeniePanel({
               key={i}
               className={`max-w-[90%] rounded-lg px-3 py-2 text-sm ${
                 m.role === "user"
-                  ? "self-end bg-navy-900 text-white"
-                  : "self-start bg-oat-light text-navy-800"
+                  ? "self-end bg-rail-from text-white"
+                  : "self-start bg-canvas text-ink"
               }`}
             >
               <p className="whitespace-pre-wrap">{m.text}</p>
@@ -114,7 +114,7 @@ export default function GeniePanel({
                 <div className="mt-2 overflow-x-auto">
                   <table className="text-xs">
                     <thead>
-                      <tr className="text-left text-slate">
+                      <tr className="text-left text-muted">
                         {m.table.columns.map((c) => (
                           <th key={c} className="pr-3 pb-1 font-medium">
                             {c}
@@ -124,7 +124,7 @@ export default function GeniePanel({
                     </thead>
                     <tbody>
                       {m.table.rows.slice(0, 10).map((row, ri) => (
-                        <tr key={ri} className="border-t border-oat-medium">
+                        <tr key={ri} className="border-t border-black/[0.08]">
                           {row.map((cell, ci) => (
                             <td key={ci} className="pr-3 py-0.5 font-mono">
                               {cell === null ? "—" : String(cell)}
@@ -139,31 +139,31 @@ export default function GeniePanel({
             </div>
           ))}
           {busy && (
-            <div className="self-start rounded-lg bg-oat-light px-3 py-2 text-sm text-slate">
+            <div className="self-start rounded-lg bg-canvas px-3 py-2 text-sm text-muted">
               <span className="animate-pulse">Genie is thinking…</span>
             </div>
           )}
         </div>
       </div>
 
-      <div className="border-t border-oat-medium p-3">
+      <div className="border-t border-black/[0.08] p-3">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             send(input);
           }}
-          className="flex items-center gap-2 rounded-lg border border-oat-medium px-3 py-2 focus-within:border-lava"
+          className="flex items-center gap-2 rounded-lg border border-black/[0.08] px-3 py-2 focus-within:border-rail-accent"
         >
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask about the claims data…"
-            className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate/60"
+            className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted/60"
           />
           <button
             type="submit"
             disabled={busy || !input.trim()}
-            className="text-lava disabled:text-slate/40"
+            className="text-rail-accent disabled:text-muted/40"
           >
             <Send size={16} />
           </button>

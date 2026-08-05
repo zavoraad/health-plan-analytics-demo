@@ -1,20 +1,29 @@
-# Meridian Health Plan — Analytics Demo
+# FWA Shield — Fraud, Waste & Abuse Detection
 
-A health-plan analytics dashboard (**Utilization**, **Costs**, **Quality**)
-backed by **live claims data** in `hls_healthcare.aaron_zavora_claims_demo`
-(CMS DE-SynPUF Medicare claims), with an **Ask Genie** panel wired to a
-Databricks Genie Space.
+A two-page FWA detection app for **Meridian Health Plan**, styled after the
+reference FWA Shield app and backed entirely by **live data** in
+`hls_healthcare.aaron_zavora_claims_demo.cost_percentile_reference`.
+
+- **FWA Dashboard** — plan-wide cost-outlier overview
+- **SIU Workbench** — drill into one provider's full benchmark row set
 
 ## Architecture
 
 ```
-React (Vite + TS + Recharts)        FastAPI backend
-  src/                                backend/
-    App.tsx          KPI strip + views   main.py    # /api/* endpoints + Genie proxy
-    views/*.tsx      4 dashboard views    db.py      # cached AGGREGATE queries
-    components/*     Sidebar/Header/...    genie.py   # Genie Space client
-    lib/api.ts       typed API client
-    lib/useApi.ts    fetch hook
+React (Vite + TS + Recharts)          FastAPI backend
+  src/                                  backend/
+    App.tsx           2-page shell        main.py  # /api/* endpoints + Genie proxy
+    components/
+      Shell.tsx       rail + header       db.py    # cached aggregate queries
+      StatTile.tsx    KPI tile            genie.py # Genie Space client
+      RiskPill.tsx    risk badge
+      SegmentedToggle.tsx
+      GeniePanel.tsx
+    views/
+      Dashboard.tsx   overview
+      Siu.tsx         provider drill-down
+    lib/api.ts        typed API client
+    lib/format.ts     money / compact formatters
         │  /api proxy (vite.config.ts → :8800)  │
         └────────────────────────────────────────┘
                          ▼
@@ -22,16 +31,45 @@ React (Vite + TS + Recharts)        FastAPI backend
        + Genie Space  01f117dad52a14098f4f6b2153480c07
 ```
 
-### Data strategy — aggregates only
-The claim tables are 112M+ rows and are **never fetched in full**. Every query
-in `backend/db.py` is a `GROUP BY` aggregate that returns a tiny result set,
-and results are **cached in-memory (1h TTL)** and pre-warmed on startup, so the
-dashboard renders instantly without re-hitting the warehouse.
+## The dataset
 
-### Analysis window
-The dashboard anchors on the **last 6 clean months (Jul–Dec 2009)**. Later 2010
-months taper off due to synthetic claims runout, so 2009 H2 is "current" and
-2009 H1 is the comparison period for KPI deltas.
+`cost_percentile_reference` is one row per **(provider, code_type, code)**:
+the provider's own cost stats (`provider_claim_count`, `provider_avg_cost`,
+`provider_total_cost`) alongside national benchmarks (`national_avg_cost`,
+`national_median_cost`, `national_percentile_25/75`).
+
+| | |
+|---|---|
+| Total rows | 78,815,842 |
+| `code_type` values | `PROCEDURE` (77.9M rows, 901,056 providers) · `DRG` (901K rows, 51,187 providers) |
+| Rows per provider | avg 87, max 5,554 |
+
+**DRG covers far fewer providers than procedures** (51K vs 901K). A provider can
+have procedure rows but no DRG rows, so provider search is scoped by the
+selected basis and shows an explanatory empty state.
+
+## Metrics — all derived, none modelled
+
+There are no risk scores, fraud-type labels, NPIs, specialties, or dollar
+savings in the source data, so this app **does not invent them**. Everything
+shown is computed from real percentile columns:
+
+| Metric | Definition |
+|---|---|
+| **Peer ratio** | Claim-weighted provider avg cost ÷ national avg cost for the same codes |
+| **Risk tier** | Peer ratio cut at the observed distribution: High ≥ 1.55 (~top 5%), Medium ≥ 1.23, else Low. Thresholds come from measured percentiles (p50=1.11, p75=1.23, p95=1.54), not round guesses |
+| **Excess vs. national avg** | Σ (provider avg − national avg) × claims, over rows above the national average |
+| **Above national P75** | Rows where the provider's avg cost exceeds the national 75th percentile — a screening signal, labelled as such in the UI |
+| **Variance %** | Per-code provider avg vs. national avg |
+
+The dashboard and SIU compute peer ratio the same way, so a provider's tier is
+identical on both screens.
+
+### Aggregates only
+The dashboard never fetches the 78M-row table: every query is a `GROUP BY` that
+returns a tiny result set, cached in-memory (1h TTL). The one non-aggregate
+query is a single provider's full row set, which is bounded (avg 87 rows) —
+selecting a provider returns **all** their rows, as intended.
 
 ## Run locally
 
@@ -48,36 +86,22 @@ npm install
 npm run dev   # http://localhost:5173  (proxies /api → :8800)
 ```
 
-## What's real vs. substituted
-
-| Area | Source |
-|------|--------|
-| Members, PMPM, cost trends/mix | ✅ Real — `claim_header.clm_allowed_amt` by `clm_src` |
-| Utilization per 1,000, top clinical categories | ✅ Real — claim counts; ICD-9 chapter of primary dx |
-| Top cost drivers | ✅ Real — allowed $ by ICD-9 diagnosis chapter |
-| Denial rate, denial reasons | ✅ Real — `claim_line.paid_status` / `denial_reason` |
-| 30-day readmission, avg length of stay | ✅ Real — inpatient window over `srv_strt/end_dt`, `bed_days` |
-| Ask Genie | ✅ Real — live Genie Space conversation API |
-| **Pharmacy cost bucket** | ➖ Not in source (medical claims only) — cost mix is IP/OP/Professional |
-| **MLR KPI** | ↪️ Replaced with **Claim Denial Rate** — true MLR needs premium/enrollment data not in this catalog |
-| **MLR (Overview)** | ➕ Interactive card: `(Premium − Costs) ÷ Premium × 100`, with premium set by a $400–$800 slider (assumption — no premium in source); Costs is the real medical PMPM |
-| **HEDIS / CMS Star** | ↪️ Quality view uses **claims-integrity** metrics (denials, readmissions, ALOS) — no HEDIS/Star tables in source |
-
-> To restore a true **MLR** or **HEDIS/Star** view, point me at a premium/
-> enrollment or quality-measure table and I'll join it.
-
 ## Deployed Databricks App
 
 Live at **health-plan-analytics-demo** in `e2-demo-field-eng`:
 https://health-plan-analytics-demo-1444828305810485.aws.databricksapps.com
 
-### Auth — on-behalf-of-user
-The app runs every query with the **viewer's own identity** via the forwarded
-`x-forwarded-access-token` header (`backend/main.py:user_client`). No service
-principal grants are needed — viewers only see data they can already access.
-Locally the backend falls back to the `e2-demo-west` CLI profile.
+### SQL Warehouse
+`app.yaml` points at `9d8a677b3c55b8a7` (`dqx-studio-sql-warehouse`). Note this
+warehouse is **owned by another user** and auto-stops after 10 min — the two
+previous IDs in git history are dead (one deleted, one revoked), which is what
+broke the app before. Consider provisioning your own warehouse.
 
-User-auth scopes enabled on the app: `sql`, `dashboards.genie`.
+### Auth — on-behalf-of-user
+Every query runs with the **viewer's own identity** via the forwarded
+`x-forwarded-access-token` header (`backend/main.py:user_client`). Viewers only
+see data they can already access. Locally the backend falls back to the
+`e2-demo-west` CLI profile. User-auth scopes: `sql`, `dashboards.genie`.
 
 ### Deploy / redeploy
 The frontend must be built and shipped alongside the backend (the Apps runtime
@@ -95,4 +119,8 @@ databricks sync "$STAGE" "$WS" --profile e2-demo-west --full
 databricks apps deploy health-plan-analytics-demo --source-code-path "$WS" --profile e2-demo-west
 ```
 
-To grant other users access: `databricks apps set-permissions` (CAN_USE).
+## Not yet built
+
+The SIU **Claims** and **Members** toggles are placeholders — the toggle is
+wired, the panel is empty. `cost_percentile_reference` is provider-keyed, so
+those views need a different source table.
