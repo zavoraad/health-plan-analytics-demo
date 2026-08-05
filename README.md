@@ -33,7 +33,18 @@ React (Vite + TS + Recharts)          FastAPI backend
 
 ## The dataset
 
-`cost_percentile_reference` is one row per **(provider, code_type, code)**:
+Two tables:
+
+**`drg_reference`** — `drg_cd` → `drg_description` (644 codes, 3-char zero-padded,
+joining cleanly to `cost_percentile_reference.code` with no normalisation). It
+covers 633 of the 740 DRG codes actually billed; the remaining 107 are
+retired/invalid MS-DRGs (`000`, `002`, `007`, …) carrying ~12% of DRG claim
+volume. Those are LEFT JOINed and shown as "No description (retired DRG)" rather
+than dropped, so row counts and totals still reconcile. Procedure codes
+(CPT/HCPCS) have **no** description table in this catalog, so the Description
+column only appears on the DRG basis.
+
+**`cost_percentile_reference`** — one row per **(provider, code_type, code)**:
 the provider's own cost stats (`provider_claim_count`, `provider_avg_cost`,
 `provider_total_cost`) alongside national benchmarks (`national_avg_cost`,
 `national_median_cost`, `national_percentile_25/75`).

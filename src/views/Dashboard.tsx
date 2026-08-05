@@ -117,7 +117,14 @@ export default function Dashboard({
                     <YAxis tick={axis} tickFormatter={(v) => money(v)} />
                     <Tooltip
                       formatter={(v: number) => [money(v), "Excess"]}
-                      labelFormatter={(l) => `Code ${l}`}
+                      // DRG codes are opaque on their own, so surface the
+                      // description in the tooltip where there's room for it.
+                      labelFormatter={(l) => {
+                        const hit = data?.topCodes.find((c) => c.code === l);
+                        return hit?.description
+                          ? `${l} — ${hit.description}`
+                          : `Code ${l}`;
+                      }}
                     />
                     <Bar dataKey="excess" fill="#1565C0" radius={[4, 4, 0, 0]} />
                   </BarChart>

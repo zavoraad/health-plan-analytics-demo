@@ -23,7 +23,14 @@ export type Dashboard = {
     color: string;
     share: number;
   }[];
-  topCodes: { code: string; providers: number; claims: number; excess: number }[];
+  topCodes: {
+    code: string;
+    providers: number;
+    claims: number;
+    excess: number;
+    // DRG only — procedure codes have no description table in this catalog.
+    description: string | null;
+  }[];
   outliers: {
     provider: string;
     codes: number;
@@ -48,6 +55,7 @@ export type ProviderHit = {
 
 export type ProviderService = {
   code: string;
+  description: string | null;
   claims: number;
   avgCost: number;
   totalCost: number;

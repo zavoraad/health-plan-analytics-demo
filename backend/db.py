@@ -106,6 +106,13 @@ def cached(key: str, producer: Callable[[], Any]) -> Any:
 # full set is cheap. code_type is 'DRG' or 'PROCEDURE'.
 REF = f"{TBL}.cost_percentile_reference"
 
+# drg_reference maps drg_cd -> drg_description (644 codes, all 3-char zero-padded,
+# matching REF.code exactly — no normalisation needed). It covers 633 of the 740
+# DRG codes actually billed; the rest are retired/invalid MS-DRGs (000, 002, …)
+# carrying ~12% of DRG claim volume. Those are LEFT JOINed and surfaced without a
+# description rather than dropped, so totals still reconcile.
+DRG_REF = f"{TBL}.drg_reference"
+
 
 # Tiers are cut on the observed distribution of provider peer ratio — the
 # claim-weighted ratio of a provider's own avg cost to the national avg for the
@@ -158,13 +165,19 @@ def q_fwa_tiers(w, code_type: str):
 def q_fwa_top_codes(w, code_type: str, limit: int = 8):
     """Codes with the most excess spend vs. the national average."""
     return run_sql(w, f"""
-        SELECT code,
-               COUNT(DISTINCT provider) AS providers,
-               SUM(provider_claim_count) AS claims,
-               SUM((provider_avg_cost - national_avg_cost) * provider_claim_count) AS excess
-        FROM {REF}
-        WHERE code_type = :code_type AND provider_avg_cost > national_avg_cost
-        GROUP BY code ORDER BY excess DESC LIMIT {int(limit)}
+        WITH agg AS (
+            SELECT code,
+                   COUNT(DISTINCT provider) AS providers,
+                   SUM(provider_claim_count) AS claims,
+                   SUM((provider_avg_cost - national_avg_cost) * provider_claim_count)
+                     AS excess
+            FROM {REF}
+            WHERE code_type = :code_type AND provider_avg_cost > national_avg_cost
+            GROUP BY code ORDER BY excess DESC LIMIT {int(limit)}
+        )
+        SELECT a.code, a.providers, a.claims, a.excess, d.drg_description
+        FROM agg a LEFT JOIN {DRG_REF} d ON a.code = d.drg_cd
+        ORDER BY a.excess DESC
     """, {"code_type": code_type})
 
 
@@ -212,14 +225,19 @@ def q_provider_search(w, term: str, code_type: str, limit: int = 20):
 
 
 def q_provider_detail(w, provider: str, code_type: str):
-    """All rows for one provider — every code they billed, with benchmarks."""
+    """All rows for one provider — every code they billed, with benchmarks.
+
+    LEFT JOINs the DRG description so retired codes without one still appear.
+    """
     return run_sql(w, f"""
-        SELECT code, provider_claim_count, provider_avg_cost, provider_total_cost,
-               national_claim_count, national_avg_cost, national_median_cost,
-               national_percentile_25, national_percentile_75
-        FROM {REF}
-        WHERE provider = :provider AND code_type = :code_type
-        ORDER BY provider_total_cost DESC
+        SELECT r.code, r.provider_claim_count, r.provider_avg_cost,
+               r.provider_total_cost, r.national_claim_count, r.national_avg_cost,
+               r.national_median_cost, r.national_percentile_25,
+               r.national_percentile_75, d.drg_description
+        FROM {REF} r
+        LEFT JOIN {DRG_REF} d ON r.code = d.drg_cd
+        WHERE r.provider = :provider AND r.code_type = :code_type
+        ORDER BY r.provider_total_cost DESC
     """, {"provider": provider, "code_type": code_type})
 
 

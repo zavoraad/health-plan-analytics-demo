@@ -107,6 +107,9 @@ def dashboard(request: Request, rate: str = "procedure"):
             "providers": int(r["providers"] or 0),
             "claims": int(r["claims"] or 0),
             "excess": round(float(r["excess"] or 0)),
+            # Only DRG codes have descriptions; procedure codes (CPT/HCPCS) have
+            # no lookup table in this catalog.
+            "description": r.get("drg_description") or None,
         }
         for r in db.fwa_top_codes(w, ct)
     ]
@@ -210,6 +213,7 @@ def siu_provider(provider: str, request: Request, rate: str = "procedure"):
 
         services.append({
             "code": r["code"],
+            "description": r.get("drg_description") or None,
             "claims": p_claims,
             "avgCost": round(p_avg, 2),
             "totalCost": round(p_total, 2),

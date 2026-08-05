@@ -257,6 +257,7 @@ export default function Siu({
                     <thead className="sticky top-0 bg-canvas text-left">
                       <tr>
                         <th className="th">Code</th>
+                        {rate === "drg" && <th className="th">Description</th>}
                         <th className="th text-right">Claims</th>
                         <th className="th text-right">Avg Cost</th>
                         <th className="th text-right">Total Cost</th>
@@ -284,6 +285,18 @@ export default function Siu({
                               {v.code}
                             </span>
                           </td>
+                          {rate === "drg" && (
+                            <td
+                              className="max-w-[380px] truncate px-4 py-2.5 text-ink"
+                              title={v.description ?? undefined}
+                            >
+                              {v.description ?? (
+                                <span className="italic text-muted">
+                                  No description (retired DRG)
+                                </span>
+                              )}
+                            </td>
+                          )}
                           <td className="px-4 py-2.5 text-right">
                             {v.claims.toLocaleString()}
                           </td>
