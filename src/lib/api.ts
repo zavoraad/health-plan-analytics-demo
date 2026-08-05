@@ -84,6 +84,59 @@ export type ProviderDetail = {
   services: ProviderService[];
 };
 
+export type ProviderClaims = {
+  provider: string;
+  total: number;
+  shown: number;
+  truncated: boolean;
+  totalAllowed: number;
+  claims: {
+    claimId: string;
+    memberId: string;
+    source: string;
+    serviceDate: string | null;
+    lines: number;
+    allowed: number;
+    deniedLines: number;
+    drgCode: string | null;
+  }[];
+};
+
+export type ProviderMemberList = {
+  provider: string;
+  total: number;
+  shown: number;
+  truncated: boolean;
+  summary: {
+    members: number;
+    scored: number;
+    avgRisk: number | null;
+    medianRisk: number | null;
+    highRisk: number;
+    lowRisk: number;
+  };
+  members: {
+    memberId: string;
+    claims: number;
+    allowed: number;
+    sex: string | null;
+    race: string | null;
+    state: string | null;
+    age: number | null;
+    deceased: boolean;
+    esrd: boolean;
+    riskScore: number | null;
+    totalAllowed: number | null;
+  }[];
+};
+
+export type ProviderLetter = {
+  provider: string;
+  rate: string;
+  generatedOn: string;
+  letter: string;
+};
+
 export type GenieTable = { columns: string[]; rows: (string | number | null)[][] };
 export type GenieResponse = {
   conversation_id: string;
@@ -109,6 +162,18 @@ export const api = {
   siuProvider: (provider: string, rate: string) =>
     getJSON<ProviderDetail>(
       `/api/siu/provider/${encodeURIComponent(provider)}?rate=${rate}`
+    ),
+  siuClaims: (provider: string) =>
+    getJSON<ProviderClaims>(
+      `/api/siu/provider/${encodeURIComponent(provider)}/claims`
+    ),
+  siuMemberList: (provider: string) =>
+    getJSON<ProviderMemberList>(
+      `/api/siu/provider/${encodeURIComponent(provider)}/member-list`
+    ),
+  siuLetter: (provider: string, rate: string) =>
+    getJSON<ProviderLetter>(
+      `/api/siu/provider/${encodeURIComponent(provider)}/letter?rate=${rate}`
     ),
   genieAsk: async (
     message: string,

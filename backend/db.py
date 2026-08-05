@@ -113,6 +113,19 @@ REF = f"{TBL}.cost_percentile_reference"
 # description rather than dropped, so totals still reconcile.
 DRG_REF = f"{TBL}.drg_reference"
 
+# member_risk_score: member_id -> risk_score, where risk_score is that member's
+# total allowed amount / the population median (so 1.0 == median member, 2.0 ==
+# twice the median). 1.98M members, no nulls.
+#
+# Linking a provider to its members needs claim_line.servicing_prvdr -> clm_id ->
+# claim_header.DESYNPUF_ID. Note servicing_prvdr — NOT claim_header's *_PHYSN_NPI
+# columns. cost_percentile_reference is built from servicing_prvdr, and only that
+# key reproduces provider_claim_count (verified: 810 lines for 4979320487, which
+# matches the reference table, vs 4 via AT_PHYSN_NPI).
+RISK = f"{TBL}.member_risk_score"
+HDR = f"{TBL}.claim_header"
+LINE = f"{TBL}.claim_line"
+
 
 # Tiers are cut on the observed distribution of provider peer ratio — the
 # claim-weighted ratio of a provider's own avg cost to the national avg for the
@@ -241,6 +254,97 @@ def q_provider_detail(w, provider: str, code_type: str):
     """, {"provider": provider, "code_type": code_type})
 
 
+def q_provider_members(w, provider: str):
+    """Risk profile of the members a provider served.
+
+    Aggregate-only: returns one summary row plus a small histogram, never the
+    member list. Population median risk_score is 1.0 by construction, so
+    avg_risk > 1 means this provider's panel is sicker than the median member —
+    which is the context needed before calling a cost variance an outlier.
+    """
+    return run_sql(w, f"""
+        WITH pm AS (
+            SELECT DISTINCT h.DESYNPUF_ID AS member_id
+            FROM {LINE} l
+            JOIN {HDR} h ON l.clm_id = h.CLM_ID
+            WHERE l.servicing_prvdr = :provider
+        )
+        SELECT COUNT(*)                        AS members,
+               COUNT(m.member_id)              AS scored,
+               AVG(m.risk_score)               AS avg_risk,
+               PERCENTILE(m.risk_score, 0.5)   AS median_risk,
+               MIN(m.risk_score)               AS min_risk,
+               MAX(m.risk_score)               AS max_risk,
+               SUM(CASE WHEN m.risk_score >= 2 THEN 1 ELSE 0 END) AS high_risk,
+               SUM(CASE WHEN m.risk_score <  0.5 THEN 1 ELSE 0 END) AS low_risk
+        FROM pm LEFT JOIN {RISK} m ON pm.member_id = m.member_id
+    """, {"provider": provider})
+
+
+MEMBER = f"{TBL}.member"
+
+SRC_LABEL = {"INP": "Inpatient", "OUTP": "Outpatient", "CAR": "Professional"}
+
+# Claims per provider are long-tailed (avg 122, p99 862, max 583,990), so the
+# claim and member lists are capped rather than unbounded like the code list.
+ROW_CAP = 500
+
+
+def q_provider_claims(w, provider: str, limit: int = ROW_CAP):
+    """One row per claim for a provider, highest allowed amount first."""
+    return run_sql(w, f"""
+        SELECT l.clm_id, h.DESYNPUF_ID AS member_id, h.clm_src, h.srv_strt_dt,
+               COUNT(*) AS lines_,
+               SUM(l.line_alowd_amt) AS allowed,
+               SUM(CASE WHEN l.paid_status = 'DENIED' THEN 1 ELSE 0 END) AS denied_lines,
+               MAX(h.CLM_DRG_CD) AS drg_cd
+        FROM {LINE} l
+        JOIN {HDR} h ON l.clm_id = h.CLM_ID
+        WHERE l.servicing_prvdr = :provider
+        GROUP BY 1, 2, 3, 4
+        ORDER BY allowed DESC
+        LIMIT {int(limit)}
+    """, {"provider": provider})
+
+
+def q_provider_claims_total(w, provider: str):
+    """Total claim count, so the UI can say when the list is truncated."""
+    return run_sql(w, f"""
+        SELECT COUNT(DISTINCT clm_id) AS claims,
+               SUM(line_alowd_amt)    AS allowed
+        FROM {LINE} WHERE servicing_prvdr = :provider
+    """, {"provider": provider})
+
+
+def q_provider_member_list(w, provider: str, limit: int = ROW_CAP):
+    """A provider's members with demographics and risk score, sickest first.
+
+    LEFT JOINs both member and member_risk_score — some members served appear in
+    claims but not in the demographic table, and are shown with blanks rather
+    than dropped.
+    """
+    return run_sql(w, f"""
+        WITH pm AS (
+            SELECT h.DESYNPUF_ID AS member_id,
+                   COUNT(DISTINCT l.clm_id) AS claims,
+                   SUM(l.line_alowd_amt)    AS allowed
+            FROM {LINE} l
+            JOIN {HDR} h ON l.clm_id = h.CLM_ID
+            WHERE l.servicing_prvdr = :provider
+            GROUP BY 1
+        )
+        SELECT pm.member_id, pm.claims, pm.allowed,
+               mb.sex_ident_cd, mb.race_cd, mb.state_cd, mb.birth_dt,
+               mb.death_dt, mb.ESRD_IND,
+               r.risk_score, r.total_allowed_amt
+        FROM pm
+        LEFT JOIN {MEMBER} mb ON pm.member_id = mb.DESYNPUF_ID
+        LEFT JOIN {RISK}   r  ON pm.member_id = r.member_id
+        ORDER BY r.risk_score DESC NULLS LAST
+        LIMIT {int(limit)}
+    """, {"provider": provider})
+
+
 # --- Cached accessors (cache is shared; aggregates are identical per viewer) ---
 def fwa_totals(w, code_type):
     return cached(f"totals:{code_type}", lambda: q_fwa_totals(w, code_type))
@@ -264,3 +368,19 @@ def provider_search(w, term, code_type):
 
 def provider_detail(w, provider, code_type):
     return cached(f"pdetail:{code_type}:{provider}", lambda: q_provider_detail(w, provider, code_type))
+
+
+def provider_members(w, provider):
+    return cached(f"pmembers:{provider}", lambda: q_provider_members(w, provider))
+
+
+def provider_claims(w, provider):
+    return cached(f"pclaims:{provider}", lambda: q_provider_claims(w, provider))
+
+
+def provider_claims_total(w, provider):
+    return cached(f"pclaimstot:{provider}", lambda: q_provider_claims_total(w, provider))
+
+
+def provider_member_list(w, provider):
+    return cached(f"pmemlist:{provider}", lambda: q_provider_member_list(w, provider))

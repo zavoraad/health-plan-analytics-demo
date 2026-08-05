@@ -12,6 +12,7 @@ profile. In production this also serves the built React frontend (../dist).
 from __future__ import annotations
 
 import os
+from datetime import date
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
@@ -246,6 +247,281 @@ def siu_provider(provider: str, request: Request, rate: str = "procedure"):
             ),
         },
         "services": services,
+    }
+
+
+@app.get("/api/siu/provider/{provider}/members")
+def siu_provider_members(provider: str, request: Request):
+    """Risk-adjustment context for a provider's member panel.
+
+    risk_score is a member's total allowed amount / the population median, so
+    1.0 is the median member. `riskAdjustedPeerRatio` divides the provider's raw
+    peer ratio by their panel's average risk — a provider 2x national cost with a
+    2x-sicker panel lands near 1.0 and is likely explained by case mix.
+    """
+    pid = "".join(ch for ch in provider if ch.isalnum())
+    if not pid:
+        return JSONResponse(status_code=400, content={"error": "invalid provider"})
+
+    w = user_client(request)
+    rows = db.provider_members(w, pid)
+    r = rows[0] if rows else {}
+    members = int(r.get("members") or 0)
+    if not members:
+        return JSONResponse(
+            status_code=404,
+            content={"error": "no member claims found for this provider"},
+        )
+
+    def f(key):
+        v = r.get(key)
+        return round(float(v), 3) if v is not None else None
+
+    return {
+        "provider": pid,
+        "members": members,
+        "scored": int(r.get("scored") or 0),
+        "avgRisk": f("avg_risk"),
+        "medianRisk": f("median_risk"),
+        "minRisk": f("min_risk"),
+        "maxRisk": f("max_risk"),
+        "highRisk": int(r.get("high_risk") or 0),
+        "lowRisk": int(r.get("low_risk") or 0),
+    }
+
+
+SEX = {"1": "Male", "2": "Female"}
+RACE = {"1": "White", "2": "Black", "3": "Other", "5": "Hispanic"}
+
+
+def _age(birth_dt: str | None) -> int | None:
+    """birth_dt arrives as a YYYYMMDD string."""
+    if not birth_dt or len(birth_dt) < 4 or not birth_dt[:4].isdigit():
+        return None
+    return date.today().year - int(birth_dt[:4])
+
+
+@app.get("/api/siu/provider/{provider}/claims")
+def siu_provider_claims(provider: str, request: Request):
+    """Every claim a provider billed (capped), highest allowed amount first."""
+    pid = "".join(ch for ch in provider if ch.isalnum())
+    if not pid:
+        return JSONResponse(status_code=400, content={"error": "invalid provider"})
+
+    w = user_client(request)
+    rows = db.provider_claims(w, pid)
+    tot = (db.provider_claims_total(w, pid) or [{}])[0]
+    total = int(tot.get("claims") or 0)
+
+    return {
+        "provider": pid,
+        "total": total,
+        "shown": len(rows),
+        "truncated": total > len(rows),
+        "totalAllowed": float(tot.get("allowed") or 0),
+        "claims": [
+            {
+                "claimId": r["clm_id"],
+                "memberId": r["member_id"],
+                "source": db.SRC_LABEL.get(r["clm_src"], r["clm_src"]),
+                "serviceDate": str(r["srv_strt_dt"]) if r["srv_strt_dt"] else None,
+                "lines": int(r["lines_"] or 0),
+                "allowed": float(r["allowed"] or 0),
+                "deniedLines": int(r["denied_lines"] or 0),
+                "drgCode": (r["drg_cd"] or "").strip() or None,
+            }
+            for r in rows
+        ],
+    }
+
+
+@app.get("/api/siu/provider/{provider}/member-list")
+def siu_provider_member_list(provider: str, request: Request):
+    """A provider's member panel: demographics + risk score, sickest first."""
+    pid = "".join(ch for ch in provider if ch.isalnum())
+    if not pid:
+        return JSONResponse(status_code=400, content={"error": "invalid provider"})
+
+    w = user_client(request)
+    rows = db.provider_member_list(w, pid)
+    summary = db.provider_members(w, pid)
+    s = summary[0] if summary else {}
+    total = int(s.get("members") or 0)
+
+    def num(v):
+        return round(float(v), 2) if v is not None else None
+
+    return {
+        "provider": pid,
+        "total": total,
+        "shown": len(rows),
+        "truncated": total > len(rows),
+        "summary": {
+            "members": total,
+            "scored": int(s.get("scored") or 0),
+            "avgRisk": num(s.get("avg_risk")),
+            "medianRisk": num(s.get("median_risk")),
+            "highRisk": int(s.get("high_risk") or 0),
+            "lowRisk": int(s.get("low_risk") or 0),
+        },
+        "members": [
+            {
+                "memberId": r["member_id"],
+                "claims": int(r["claims"] or 0),
+                "allowed": float(r["allowed"] or 0),
+                "sex": SEX.get(r["sex_ident_cd"] or ""),
+                "race": RACE.get(r["race_cd"] or ""),
+                "state": r["state_cd"],
+                "age": _age(r["birth_dt"]),
+                "deceased": bool(r["death_dt"]),
+                "esrd": (r["ESRD_IND"] or "") == "Y",
+                "riskScore": num(r["risk_score"]),
+                "totalAllowed": float(r["total_allowed_amt"] or 0)
+                if r["total_allowed_amt"] is not None
+                else None,
+            }
+            for r in rows
+        ],
+    }
+
+
+# --- Letter generation ------------------------------------------------------
+LETTER_TOP_N = 8  # codes to itemise in the letter body
+
+
+@app.get("/api/siu/provider/{provider}/letter")
+def siu_provider_letter(provider: str, request: Request, rate: str = "procedure"):
+    """Draft a peer-variance notification letter for a provider.
+
+    Assembled entirely from figures already on screen — no new metrics and no
+    invented findings. Deliberately framed as an educational//inquiry notice
+    rather than an allegation, since above-benchmark cost is a screening signal.
+    Returned as text for the reviewer to edit; nothing is sent.
+    """
+    pid = "".join(ch for ch in provider if ch.isalnum())
+    if not pid:
+        return JSONResponse(status_code=400, content={"error": "invalid provider"})
+
+    detail = siu_provider(pid, request, rate)
+    if isinstance(detail, JSONResponse):  # provider not found
+        return detail
+
+    s = detail["summary"]
+    basis = "DRG" if rate == "drg" else "procedure"
+    services = sorted(
+        (v for v in detail["services"] if (v["variancePct"] or 0) > 0),
+        key=lambda v: v["variancePct"] or 0,
+        reverse=True,
+    )[:LETTER_TOP_N]
+
+    # Risk context is best-effort: a provider with no linkable member claims
+    # still gets a letter, just without the case-mix paragraph.
+    risk = None
+    try:
+        rr = siu_provider_members(pid, request)
+        if not isinstance(rr, JSONResponse):
+            risk = rr
+    except Exception:  # noqa: BLE001
+        risk = None
+
+    lines = [
+        f"Date: {date.today():%B %d, %Y}",
+        "",
+        f"Provider ID: {pid}",
+        "",
+        "RE: Comparative billing review — cost variance relative to peers",
+        "",
+        "Dear Provider,",
+        "",
+        f"As part of {PLAN_NAME}'s routine payment-integrity program, we "
+        f"periodically compare each provider's billed costs against national "
+        f"benchmarks for the same {basis} codes. This letter summarises what our "
+        f"review found for your practice and invites your response.",
+        "",
+        "SUMMARY OF REVIEW",
+        "",
+        f"  Codes reviewed:               {s['codeCount']:,}",
+        f"  Claims reviewed:              {s['totalClaims']:,}",
+        f"  Total allowed amount:         ${s['totalCost']:,.2f}",
+        f"  Average cost per claim:       ${s['avgCostPerClaim']:,.2f}",
+        f"  Peer ratio (cost vs. national): {s['peerRatio']}x",
+        f"  Codes above national average: {s['codesAboveNational']:,} "
+        f"of {s['codeCount']:,}",
+        f"  Codes above national 75th pct: {s['codesAboveP75']:,} "
+        f"of {s['codeCount']:,}",
+        "",
+    ]
+
+    if services:
+        lines += [
+            f"CODES WITH THE LARGEST VARIANCE (top {len(services)})",
+            "",
+            f"  {'Code':<8} {'Claims':>7} {'Your avg':>12} {'National avg':>13} "
+            f"{'Variance':>10}",
+            f"  {'-'*8} {'-'*7} {'-'*12} {'-'*13} {'-'*10}",
+        ]
+        for v in services:
+            label = v["code"]
+            lines.append(
+                f"  {label:<8} {v['claims']:>7,} ${v['avgCost']:>11,.2f} "
+                f"${v['nationalAvgCost']:>12,.2f} {v['variancePct']:>9.1f}%"
+            )
+            if v.get("description"):
+                lines.append(f"           {v['description']}")
+        lines.append("")
+
+    if risk and risk.get("avgRisk") is not None:
+        avg = risk["avgRisk"]
+        direction = (
+            "higher than" if avg > 1.1 else "lower than" if avg < 0.9 else "in line with"
+        )
+        lines += [
+            "MEMBER CASE MIX",
+            "",
+            f"  Attributed members:      {risk['members']:,}",
+            f"  Average member risk:     {avg} ({direction} the median member)",
+            f"  Members at 2x+ risk:     {risk['highRisk']:,}",
+            "",
+            f"We note your member panel's average risk score is {avg}, which is "
+            f"{direction} the median member. Case mix is one of several factors "
+            f"that can legitimately explain higher-than-benchmark costs, and we "
+            f"have taken it into account in preparing this notice.",
+            "",
+        ]
+
+    lines += [
+        "WHAT THIS MEANS",
+        "",
+        "A cost variance above the national benchmark is a screening signal, not "
+        "a finding of improper billing. Differences in patient acuity, "
+        "specialty, site of service, and local cost structures can all produce "
+        "legitimate variance.",
+        "",
+        "REQUESTED ACTION",
+        "",
+        "Please review the codes listed above and let us know within 30 days "
+        "whether there are clinical or operational factors we should account "
+        "for. If you believe our benchmark comparison is inaccurate, please "
+        "provide supporting documentation and we will re-review.",
+        "",
+        "No payment adjustment or recovery action is being taken as a result of "
+        "this letter.",
+        "",
+        "Sincerely,",
+        "",
+        "Special Investigations Unit",
+        PLAN_NAME,
+        "",
+        "-" * 70,
+        f"Benchmarks derived from cost_percentile_reference ({basis} basis). "
+        "Draft generated for internal review — verify before sending.",
+    ]
+
+    return {
+        "provider": pid,
+        "rate": rate,
+        "generatedOn": date.today().isoformat(),
+        "letter": "\n".join(lines),
     }
 
 

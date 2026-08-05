@@ -44,6 +44,19 @@ than dropped, so row counts and totals still reconcile. Procedure codes
 (CPT/HCPCS) have **no** description table in this catalog, so the Description
 column only appears on the DRG basis.
 
+**`member_risk_score`** — `member_id` → `risk_score`, where risk_score is a
+member's total allowed amount ÷ the population median (so 1.0 = median member).
+1.98M members, no nulls. Joined to a provider via
+`claim_line.servicing_prvdr → clm_id → claim_header.DESYNPUF_ID`. **Use
+`servicing_prvdr`, not claim_header's `*_PHYSN_NPI` columns** —
+`cost_percentile_reference` is built from `servicing_prvdr`, and only that key
+reproduces `provider_claim_count` (810 lines for provider 4979320487 vs. 4 via
+`AT_PHYSN_NPI`).
+
+**`member`** — demographics (`sex_ident_cd`, `race_cd`, `state_cd`, `birth_dt`,
+`ESRD_IND`). Some members appearing in claims have no demographic row; the SIU
+member view shows blanks rather than dropping them.
+
 **`cost_percentile_reference`** — one row per **(provider, code_type, code)**:
 the provider's own cost stats (`provider_claim_count`, `provider_avg_cost`,
 `provider_total_cost`) alongside national benchmarks (`national_avg_cost`,
@@ -130,8 +143,29 @@ databricks sync "$STAGE" "$WS" --profile e2-demo-west --full
 databricks apps deploy health-plan-analytics-demo --source-code-path "$WS" --profile e2-demo-west
 ```
 
-## Not yet built
+## SIU Workbench
 
-The SIU **Claims** and **Members** toggles are placeholders — the toggle is
-wired, the panel is empty. `cost_percentile_reference` is provider-keyed, so
-those views need a different source table.
+Search a provider, then inspect them three ways:
+
+- **Codes & Variance** — every code billed vs. national benchmarks
+- **Claims** — individual claims with denied-line counts (capped at 500 by
+  allowed amount; claims per provider are long-tailed, max ~584k)
+- **Members** — the member panel with demographics and risk scores, sickest
+  first (also capped at 500)
+
+**Risk adjustment.** A "Risk Adjustment" card divides the raw peer ratio by the
+panel's average member risk. A provider billing 2× national with a 2×-sicker
+panel lands near 1.0 — suggesting case mix rather than overbilling. This is
+context for a reviewer, not a scoring model.
+
+**Letter generation.** "Generate Letter" drafts a peer-variance notification
+assembled server-side from figures already on screen — no new metrics, no
+invented findings. It is framed as an inquiry, not an allegation, and states
+plainly that no payment action is being taken. Preview / copy / download only;
+**nothing is sent**.
+
+## Hover explanations
+
+Every derived figure on the Dashboard and SIU carries an ⓘ affordance
+explaining how it is calculated (`src/components/InfoHint.tsx`). Wording is kept
+next to the components so it stays consistent with the SQL in `db.py`.

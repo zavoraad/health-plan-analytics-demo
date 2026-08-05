@@ -10,6 +10,7 @@ import {
   YAxis,
 } from "recharts";
 import { AlertTriangle, DollarSign, Search, Users } from "lucide-react";
+import InfoHint from "../components/InfoHint";
 import RiskPill from "../components/RiskPill";
 import SegmentedToggle from "../components/SegmentedToggle";
 import StatTile from "../components/StatTile";
@@ -19,6 +20,27 @@ import { compact, money, usd } from "../lib/format";
 import { useApi } from "../lib/useApi";
 
 const axis = { fontSize: 12, fill: "#5A6474" };
+
+// Plain-language explanations of every derived figure on this page. Kept here so
+// the wording stays consistent with what the SQL in db.py actually does.
+const HINTS = {
+  providers:
+    "Distinct providers in cost_percentile_reference on the selected basis. A provider-code row is one (provider, code) pair holding that provider's cost stats next to the national benchmark.",
+  aboveP75:
+    "Share of provider-code rows where the provider's average cost for a code exceeds the national 75th percentile for that same code. A screening signal, not a finding of improper billing.",
+  excess:
+    "For every row billing above the national average: (provider avg cost − national avg cost) × that provider's claim count, summed. Represents spend above benchmark, not recoverable dollars.",
+  highRisk:
+    "Providers whose peer ratio is ≥ 1.55, which is the 95th percentile of the observed distribution (p50 = 1.11, p75 = 1.23). Requires ≥ 10 codes billed to rank.",
+  topCodes:
+    "Codes ranked by total excess spend: Σ (provider avg − national avg) × claims, counting only providers billing above the national average for that code.",
+  riskDist:
+    "Providers bucketed by peer ratio — the claim-weighted ratio of their own average cost to the national average for the same codes. High ≥ 1.55, Medium ≥ 1.23, else Low. Limited to providers with ≥ 10 codes.",
+  outliers:
+    "Providers sorted by peer ratio, restricted to ≥ 50 claims and ≥ 10 codes so tiny panels don't dominate. Peer ratio is claim-weighted so high-volume codes count proportionally.",
+  peerRatioCol:
+    "This provider's claim-weighted average cost ÷ the national average for the same codes. 1.0 = at benchmark; 2.0 = twice the national rate.",
+};
 
 export default function Dashboard({
   rate,
@@ -66,6 +88,7 @@ export default function Dashboard({
               value={k ? compact(k.providers) : "—"}
               label="Providers Benchmarked"
               caption={k ? `${compact(k.codeRows)} provider-code rows` : ""}
+              hint={HINTS.providers}
             />
             <StatTile
               icon={Search}
@@ -74,6 +97,7 @@ export default function Dashboard({
               value={k ? `${k.aboveP75Pct}%` : "—"}
               label="Rows Above National P75"
               caption={k ? `${compact(k.aboveP75)} of ${compact(k.codeRows)}` : ""}
+              hint={HINTS.aboveP75}
             />
             <StatTile
               icon={DollarSign}
@@ -82,6 +106,7 @@ export default function Dashboard({
               value={k ? money(k.excessCost) : "—"}
               label="Excess vs. National Avg"
               caption="Sum of above-average cost × claims"
+              hint={HINTS.excess}
             />
             <StatTile
               icon={AlertTriangle}
@@ -96,13 +121,15 @@ export default function Dashboard({
               }
               label="High-Risk Providers"
               caption="Peer ratio ≥ 1.55 (top ~5%)"
+              hint={HINTS.highRisk}
             />
           </div>
 
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
             <div className="card lg:col-span-2">
-              <h3 className="card-title text-base">
+              <h3 className="card-title flex items-center gap-1.5 text-base">
                 Top Codes by Excess Spend
+                <InfoHint label="top codes by excess spend" text={HINTS.topCodes} />
               </h3>
               <p className="card-sub mb-4">
                 Summed (provider avg − national avg) × claims, for rows billing
@@ -133,7 +160,14 @@ export default function Dashboard({
             </div>
 
             <div className="card">
-              <h3 className="card-title text-base">Risk Distribution</h3>
+              <h3 className="card-title flex items-center gap-1.5 text-base">
+                Risk Distribution
+                <InfoHint
+                  label="risk distribution"
+                  text={HINTS.riskDist}
+                  align="right"
+                />
+              </h3>
               <p className="card-sub mb-2">
                 Providers by peer ratio (≥10 codes billed)
               </p>
@@ -193,8 +227,12 @@ export default function Dashboard({
           <div className="card">
             <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
               <div>
-                <h3 className="card-title text-base">
+                <h3 className="card-title flex items-center gap-1.5 text-base">
                   Highest Peer-Ratio Providers
+                  <InfoHint
+                    label="highest peer-ratio providers"
+                    text={HINTS.outliers}
+                  />
                 </h3>
                 <p className="card-sub">
                   Claim-weighted avg cost vs. national avg for the same codes ·
@@ -211,7 +249,15 @@ export default function Dashboard({
                 <thead className="sticky top-0 bg-canvas text-left">
                   <tr>
                     <th className="th">Provider</th>
-                    <th className="th text-right">Peer Ratio</th>
+                    <th className="th text-right">
+                      <span className="inline-flex items-center gap-1">
+                        Peer Ratio
+                        <InfoHint
+                          label="peer ratio"
+                          text={HINTS.peerRatioCol}
+                        />
+                      </span>
+                    </th>
                     <th className="th">Risk</th>
                     <th className="th text-right">Claims</th>
                     <th className="th text-right">Codes</th>
