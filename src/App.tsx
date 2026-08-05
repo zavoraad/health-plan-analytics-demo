@@ -1,11 +1,11 @@
 import { useState } from "react";
-import GeniePanel from "./components/GeniePanel";
 import Shell from "./components/Shell";
 import Dashboard from "./views/Dashboard";
+import Genie from "./views/Genie";
 import Siu from "./views/Siu";
 import type { RateKind } from "./lib/api";
 
-export type Page = "dashboard" | "siu";
+export type Page = "dashboard" | "siu" | "genie";
 
 const TITLES: Record<Page, { title: string; subtitle: string }> = {
   dashboard: {
@@ -16,11 +16,14 @@ const TITLES: Record<Page, { title: string; subtitle: string }> = {
     title: "SIU Workbench",
     subtitle: "Special Investigations Unit · provider cost benchmarking",
   },
+  genie: {
+    title: "Ask Genie",
+    subtitle: "Ask questions about claims and fraud in natural language",
+  },
 };
 
 export default function App() {
   const [page, setPage] = useState<Page>("dashboard");
-  const [genieOpen, setGenieOpen] = useState(false);
   // Benchmark basis is shared across both pages so a drill-down keeps context.
   const [rate, setRate] = useState<RateKind>("procedure");
   const [handoff, setHandoff] = useState<string | null>(null);
@@ -32,27 +35,24 @@ export default function App() {
   };
 
   return (
-    <>
-      <Shell
-        page={page}
-        setPage={setPage}
-        title={TITLES[page].title}
-        subtitle={TITLES[page].subtitle}
-        onGenie={() => setGenieOpen(true)}
-      >
-        {page === "dashboard" ? (
-          <Dashboard rate={rate} setRate={setRate} onInspect={inspect} />
-        ) : (
-          <Siu
-            rate={rate}
-            setRate={setRate}
-            handoff={handoff}
-            clearHandoff={() => setHandoff(null)}
-          />
-        )}
-      </Shell>
-
-      {genieOpen && <GeniePanel onClose={() => setGenieOpen(false)} />}
-    </>
+    <Shell
+      page={page}
+      setPage={setPage}
+      title={TITLES[page].title}
+      subtitle={TITLES[page].subtitle}
+    >
+      {page === "dashboard" && (
+        <Dashboard rate={rate} setRate={setRate} onInspect={inspect} />
+      )}
+      {page === "siu" && (
+        <Siu
+          rate={rate}
+          setRate={setRate}
+          handoff={handoff}
+          clearHandoff={() => setHandoff(null)}
+        />
+      )}
+      {page === "genie" && <Genie />}
+    </Shell>
   );
 }

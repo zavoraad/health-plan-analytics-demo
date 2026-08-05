@@ -162,11 +162,7 @@ export default function Dashboard({
             <div className="card">
               <h3 className="card-title flex items-center gap-1.5 text-base">
                 Risk Distribution
-                <InfoHint
-                  label="risk distribution"
-                  text={HINTS.riskDist}
-                  align="right"
-                />
+                <InfoHint label="risk distribution" text={HINTS.riskDist} />
               </h3>
               <p className="card-sub mb-2">
                 Providers by peer ratio (≥10 codes billed)

@@ -362,11 +362,7 @@ export default function Siu({
                         <th className="th text-right">
                           <span className="inline-flex items-center gap-1">
                             Variance
-                            <InfoHint
-                              label="variance"
-                              text={HINTS.variance}
-                              align="right"
-                            />
+                            <InfoHint label="variance" text={HINTS.variance} />
                           </span>
                         </th>
                       </tr>

@@ -5,6 +5,7 @@ import type { Page } from "../App";
 const NAV: { id: Page; label: string; icon: typeof Shield }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "siu", label: "SIU Workbench", icon: ShieldAlert },
+  { id: "genie", label: "Ask Genie", icon: Sparkles },
 ];
 
 // App chrome: dark gradient rail + light content area, matching the FWA Shield
@@ -14,14 +15,12 @@ export default function Shell({
   setPage,
   title,
   subtitle,
-  onGenie,
   children,
 }: {
   page: Page;
   setPage: (p: Page) => void;
   title: string;
   subtitle: string;
-  onGenie: () => void;
   children: ReactNode;
 }) {
   return (
@@ -54,13 +53,6 @@ export default function Shell({
               </button>
             );
           })}
-          <button
-            onClick={onGenie}
-            className="flex items-center gap-3 rounded-full px-4 py-3 text-[15px] text-white/70 transition-colors hover:bg-white/5 hover:text-white"
-          >
-            <Sparkles size={20} />
-            Ask Genie
-          </button>
         </nav>
 
         <div className="mt-auto px-5 py-5 text-[11px] leading-relaxed text-white/35">
