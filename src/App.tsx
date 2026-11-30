@@ -8,15 +8,22 @@ import { useApi } from "./lib/useApi";
 import Costs from "./views/Costs";
 import Overview from "./views/Overview";
 import Quality from "./views/Quality";
+import Underwriting from "./views/Underwriting";
 import Utilization from "./views/Utilization";
 
-export type View = "overview" | "utilization" | "costs" | "quality";
+export type View =
+  | "overview"
+  | "utilization"
+  | "costs"
+  | "quality"
+  | "underwriting";
 
 const TITLES: Record<View, string> = {
   overview: "Plan Overview",
   utilization: "Utilization",
   costs: "Costs",
   quality: "Quality",
+  underwriting: "Underwriting",
 };
 
 export default function App() {
@@ -53,6 +60,7 @@ export default function App() {
           {view === "utilization" && <Utilization />}
           {view === "costs" && <Costs />}
           {view === "quality" && <Quality />}
+          {view === "underwriting" && <Underwriting />}
         </main>
       </div>
 

@@ -198,6 +198,61 @@ def q_alos_monthly(w):
     """)
 
 
+AGE_BAND_CASE = """
+CASE WHEN age < 65 THEN '<65'
+     WHEN age < 70 THEN '65-69'
+     WHEN age < 75 THEN '70-74'
+     WHEN age < 80 THEN '75-79'
+     WHEN age < 85 THEN '80-84'
+     ELSE '85+' END
+"""
+
+
+def q_underwriting_cells(w):
+    """One scan feeding the whole Underwriting view.
+
+    Per-member 2009 allowed $ (members with no claims count as $0), ranked into
+    cost percentiles, then collapsed to (age_band, sex, esrd, pct) cells —
+    ~2.4K rows. Python rolls these up into rating factors and the Pareto curve.
+    """
+    return run_sql(w, f"""
+        WITH spend AS (
+            SELECT DESYNPUF_ID, SUM(clm_allowed_amt) AS amt
+            FROM {TBL}.claim_header
+            WHERE srv_strt_dt BETWEEN DATE'{YEAR_START}' AND DATE'{YEAR_END}'
+            GROUP BY 1
+        ),
+        m AS (
+            SELECT 2009 - CAST(substr(m.birth_dt, 1, 4) AS INT) AS age,
+                   m.sex_ident_cd AS sex,
+                   CASE WHEN m.ESRD_IND = 'Y' THEN 1 ELSE 0 END AS esrd,
+                   COALESCE(s.amt, 0) AS amt
+            FROM {TBL}.member m LEFT JOIN spend s USING (DESYNPUF_ID)
+        ),
+        r AS (SELECT *, NTILE(100) OVER (ORDER BY amt DESC) AS pct FROM m)
+        SELECT {AGE_BAND_CASE} AS age_band, sex, esrd, pct,
+               COUNT(*) AS members, ROUND(SUM(amt)) AS allowed,
+               SUM(CASE WHEN amt = 0 THEN 1 ELSE 0 END) AS zero_claim
+        FROM r GROUP BY ALL
+    """)
+
+
+def q_risk_tiers(w):
+    """Members and lifetime allowed $ by risk-score band.
+
+    risk_score in this catalog = member total allowed ÷ population median
+    allowed ($7,750) — a retrospective relative-cost index, not HCC/RAF.
+    """
+    return run_sql(w, f"""
+        SELECT CASE WHEN risk_score < 0.5 THEN 1 WHEN risk_score < 1 THEN 2
+                    WHEN risk_score < 2 THEN 3 WHEN risk_score < 5 THEN 4
+                    WHEN risk_score < 10 THEN 5 ELSE 6 END AS tier,
+               COUNT(*) AS members, ROUND(SUM(total_allowed_amt)) AS allowed,
+               AVG(risk_score) AS avg_rs
+        FROM {TBL}.member_risk_score GROUP BY 1 ORDER BY 1
+    """)
+
+
 # --- Cached accessors (cache is shared; aggregates are identical per viewer) ---
 def members(w): return cached("members", lambda: q_members(w))
 def monthly_by_src(w): return cached("monthly_by_src", lambda: q_monthly_by_src(w))
@@ -207,3 +262,5 @@ def denial_overall(w): return cached("denial_overall", lambda: q_denial_overall(
 def denial_monthly(w): return cached("denial_monthly", lambda: q_denial_monthly(w))
 def readmit_monthly(w): return cached("readmit_monthly", lambda: q_readmit_monthly(w))
 def alos_monthly(w): return cached("alos_monthly", lambda: q_alos_monthly(w))
+def underwriting_cells(w): return cached("underwriting_cells", lambda: q_underwriting_cells(w))
+def risk_tiers(w): return cached("risk_tiers", lambda: q_risk_tiers(w))

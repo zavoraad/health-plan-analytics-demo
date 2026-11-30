@@ -8,6 +8,7 @@ import { useApi } from "./lib/useApi";
 import Costs from "./views/Costs";
 import Overview from "./views/Overview";
 import Quality from "./views/Quality";
+import Underwriting from "./views/Underwriting";
 import Utilization from "./views/Utilization";
 import type { View } from "./App";
 
@@ -16,6 +17,7 @@ const TITLES: Record<View, string> = {
   utilization: "Utilization",
   costs: "Costs",
   quality: "Quality",
+  underwriting: "Underwriting",
 };
 
 // Phone-optimized shell served at /mobile. Reuses the same data views as the
@@ -76,6 +78,7 @@ export default function MobileApp() {
         {view === "utilization" && <Utilization />}
         {view === "costs" && <Costs />}
         {view === "quality" && <Quality />}
+        {view === "underwriting" && <Underwriting />}
       </main>
 
       <MobileNav view={view} setView={setView} />

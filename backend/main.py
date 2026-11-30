@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 import db
 import genie
+import underwriting
 
 app = FastAPI(title="Health Plan Analytics API")
 
@@ -230,6 +231,12 @@ def quality(request: Request):
                    "alos": float(al[m]["alos"]) if m in al and al[m]["alos"] is not None else 0}
                   for m in db.DISPLAY_MONTHS]
     return {"denialReasons": reasons, "denialTrend": denial_trend, "alosTrend": alos_trend}
+
+
+@app.get("/api/underwriting")
+def underwriting_view(request: Request):
+    w = user_client(request)
+    return underwriting.summarize(db.underwriting_cells(w), db.risk_tiers(w))
 
 
 # --- Genie ------------------------------------------------------------------
