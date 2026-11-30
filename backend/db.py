@@ -23,7 +23,7 @@ from databricks.sdk.service.sql import StatementState
 CATALOG = "hls_healthcare"
 SCHEMA = "aaron_zavora_claims_demo"
 TBL = f"{CATALOG}.{SCHEMA}"
-WAREHOUSE_ID = os.getenv("DATABRICKS_WAREHOUSE_ID", "4b9b953939869799")
+WAREHOUSE_ID = os.getenv("DATABRICKS_WAREHOUSE_ID", "6674ed0664e1e8a3")
 PROFILE = os.getenv("DATABRICKS_CONFIG_PROFILE", "e2-demo-west")
 
 # Analysis window: the last 6 months of "clean" claims data (runout complete).
