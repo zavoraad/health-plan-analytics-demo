@@ -1,5 +1,6 @@
 import {
   Activity,
+  Building2,
   DollarSign,
   HeartPulse,
   LayoutDashboard,
@@ -14,6 +15,7 @@ const NAV: { id: View; label: string; icon: typeof Activity }[] = [
   { id: "costs", label: "Costs", icon: DollarSign },
   { id: "quality", label: "Quality", icon: HeartPulse },
   { id: "underwriting", label: "Underwriting", icon: ShieldCheck },
+  { id: "employer", label: "Employer Group", icon: Building2 },
 ];
 
 export default function Sidebar({

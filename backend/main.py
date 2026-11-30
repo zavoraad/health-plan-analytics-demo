@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import db
+import employer
 import genie
 import underwriting
 
@@ -236,7 +237,15 @@ def quality(request: Request):
 @app.get("/api/underwriting")
 def underwriting_view(request: Request):
     w = user_client(request)
-    return underwriting.summarize(db.underwriting_cells(w), db.risk_tiers(w))
+    return underwriting.summarize(db.underwriting_cells(w), db.risk_tiers(w),
+                                  db.disease_cohorts(w))
+
+
+@app.get("/api/employer")
+def employer_view(request: Request):
+    w = user_client(request)
+    return employer.summarize(db.members(w), db.employer_stoploss(w),
+                              db.employer_monthly(w), db.steerage(w))
 
 
 # --- Genie ------------------------------------------------------------------

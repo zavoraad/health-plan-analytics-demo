@@ -105,5 +105,24 @@ def risk_mix(tiers: list[dict]) -> dict:
     return {"tiers": rows, "avgScore": round(avg, 2)}
 
 
-def summarize(cells: list[dict], tiers: list[dict]) -> dict:
-    return {**rating_factors(cells), "pareto": pareto(cells), "risk": risk_mix(tiers)}
+COHORT_ORDER = ["cancer", "ckd", "chf", "copd", "diabetes", "cad",
+                "behavioral", "asthma", "hypertension", "none"]
+
+
+def cohorts(rows: list[dict]) -> list[dict]:
+    """Mutually exclusive disease cohorts with their CY2009 cost."""
+    n = sum(float(r["members"]) for r in rows)
+    total = sum(float(r["allowed"]) for r in rows) or 1.0
+    by = {r["cohort"]: r for r in rows}
+    return [
+        {"id": c, "members": int(by[c]["members"]),
+         "prevalence": round(float(by[c]["members"]) / n * 100, 2) if n else 0.0,
+         "pmpm": round(_pmpm(float(by[c]["allowed"]), float(by[c]["members"])), 2),
+         "costShare": round(float(by[c]["allowed"]) / total * 100, 1)}
+        for c in COHORT_ORDER if c in by
+    ]
+
+
+def summarize(cells: list[dict], tiers: list[dict], cohort_rows: list[dict]) -> dict:
+    return {**rating_factors(cells), "pareto": pareto(cells), "risk": risk_mix(tiers),
+            "cohorts": cohorts(cohort_rows)}

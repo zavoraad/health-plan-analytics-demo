@@ -53,3 +53,13 @@ def test_risk_mix_shares_sum_to_100_and_order_by_tier():
     assert [t["tier"] for t in r["tiers"]] == ["< 0.5", "10+"]
     assert sum(t["costShare"] for t in r["tiers"]) == 100.0
     assert r["avgScore"] == round((12.0 * 10 + 0.2 * 90) / 100, 2)
+
+
+def test_cohorts_follow_acuity_order_and_shares_sum_to_100():
+    rows = [{"cohort": "none", "members": 80, "allowed": 96_000},
+            {"cohort": "chf", "members": 20, "allowed": 144_000}]
+    c = u.cohorts(rows)
+    assert [r["id"] for r in c] == ["chf", "none"]
+    assert c[0]["pmpm"] == 600.0 and c[1]["pmpm"] == 100.0
+    assert sum(r["costShare"] for r in c) == 100.0
+    assert sum(r["prevalence"] for r in c) == 100.0
