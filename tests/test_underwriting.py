@@ -63,3 +63,12 @@ def test_cohorts_follow_acuity_order_and_shares_sum_to_100():
     assert c[0]["pmpm"] == 600.0 and c[1]["pmpm"] == 100.0
     assert sum(r["costShare"] for r in c) == 100.0
     assert sum(r["prevalence"] for r in c) == 100.0
+
+
+def test_unknown_demographics_count_as_lives_but_stay_off_the_age_sex_curve():
+    cells = CELLS + [cell("Unknown", "U", "0", 5, 100, 120_000)]
+    r = u.rating_factors(cells)
+    assert r["members"] == 500
+    assert [t["band"] for t in r["ageTable"]][-1] == "Unknown"
+    assert "Unknown" not in [c["band"] for c in r["ageCurve"]]
+    assert set(r["sexFactors"]) == {"male", "female"}

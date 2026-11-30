@@ -113,8 +113,14 @@ def cached(key: str, producer: Callable[[], Any]) -> Any:
 
 
 # --- Aggregate queries (each takes the viewer's WorkspaceClient) -----------
+# The covered population is everyone in `member` PLUS anyone with a claim,
+# even with no demographic record (~145K IDs). Those people count as lives
+# and their claims are kept; they land in an 'Unknown' age/sex bucket.
+POPULATION = f"SELECT DESYNPUF_ID FROM {TBL}.member UNION SELECT DESYNPUF_ID FROM {TBL}.claim_header"
+
+
 def q_members(w):
-    return int(run_sql(w, f"SELECT COUNT(*) AS n FROM {TBL}.member")[0]["n"])
+    return int(run_sql(w, f"SELECT COUNT(*) AS n FROM ({POPULATION})")[0]["n"])
 
 
 def q_monthly_by_src(w):
@@ -199,7 +205,8 @@ def q_alos_monthly(w):
 
 
 AGE_BAND_CASE = """
-CASE WHEN age < 65 THEN '<65'
+CASE WHEN age IS NULL THEN 'Unknown'
+     WHEN age < 65 THEN '<65'
      WHEN age < 70 THEN '65-69'
      WHEN age < 75 THEN '70-74'
      WHEN age < 80 THEN '75-79'
@@ -211,7 +218,8 @@ CASE WHEN age < 65 THEN '<65'
 def q_underwriting_cells(w):
     """One scan feeding the whole Underwriting view.
 
-    Per-member 2009 allowed $ (members with no claims count as $0), ranked into
+    Per-member 2009 allowed $ over the full population (no claims = $0; no
+    demographic record = Unknown age/sex), ranked into
     cost percentiles, then collapsed to (age_band, sex, esrd, pct) cells —
     ~2.4K rows. Python rolls these up into rating factors and the Pareto curve.
     """
@@ -223,11 +231,13 @@ def q_underwriting_cells(w):
             GROUP BY 1
         ),
         m AS (
-            SELECT 2009 - CAST(substr(m.birth_dt, 1, 4) AS INT) AS age,
-                   m.sex_ident_cd AS sex,
+            SELECT 2009 - TRY_CAST(substr(m.birth_dt, 1, 4) AS INT) AS age,
+                   COALESCE(m.sex_ident_cd, 'U') AS sex,
                    CASE WHEN m.ESRD_IND = 'Y' THEN 1 ELSE 0 END AS esrd,
                    COALESCE(s.amt, 0) AS amt
-            FROM {TBL}.member m LEFT JOIN spend s USING (DESYNPUF_ID)
+            FROM ({POPULATION}) p
+            LEFT JOIN {TBL}.member m USING (DESYNPUF_ID)
+            LEFT JOIN spend s USING (DESYNPUF_ID)
         ),
         r AS (SELECT *, NTILE(100) OVER (ORDER BY amt DESC) AS pct FROM m)
         SELECT {AGE_BAND_CASE} AS age_band, sex, esrd, pct,
@@ -277,7 +287,6 @@ def q_disease_cohorts(w):
         WITH c AS (
             SELECT h.DESYNPUF_ID, h.clm_allowed_amt AS amt, h.ICD9_DGNS_CDS[0] AS dx
             FROM {TBL}.claim_header h
-            LEFT SEMI JOIN {TBL}.member m ON h.DESYNPUF_ID = m.DESYNPUF_ID
             WHERE h.srv_strt_dt BETWEEN DATE'{YEAR_START}' AND DATE'{YEAR_END}'
         ),
         f AS (
@@ -286,8 +295,8 @@ def q_disease_cohorts(w):
             FROM c GROUP BY 1
         ),
         m AS (
-            SELECT m.DESYNPUF_ID, f.* EXCEPT (DESYNPUF_ID)
-            FROM {TBL}.member m LEFT JOIN f USING (DESYNPUF_ID)
+            SELECT p.DESYNPUF_ID, f.* EXCEPT (DESYNPUF_ID)
+            FROM ({POPULATION}) p LEFT JOIN f USING (DESYNPUF_ID)
         )
         SELECT CASE {case} ELSE 'none' END AS cohort,
                COUNT(*) AS members, ROUND(SUM(COALESCE(amt, 0))) AS allowed
@@ -296,8 +305,8 @@ def q_disease_cohorts(w):
 
 
 # --- Employer group (the whole book as one self-insured employer) ----------
-# Enrolled members only (claimant IDs missing from `member` are excluded), so
-# lives and claims line up with the Underwriting view.
+# Full population (incl. claimants without a demographic record), matching
+# the Underwriting view and the shared member count.
 SPECIFIC_DEDUCTIBLES = (25_000, 50_000, 75_000, 100_000, 125_000, 150_000)
 
 
@@ -308,7 +317,6 @@ def q_employer_stoploss(w):
         WITH s AS (
             SELECT h.DESYNPUF_ID, SUM(h.clm_allowed_amt) AS amt
             FROM {TBL}.claim_header h
-            LEFT SEMI JOIN {TBL}.member m ON h.DESYNPUF_ID = m.DESYNPUF_ID
             WHERE h.srv_strt_dt BETWEEN DATE'{YEAR_START}' AND DATE'{YEAR_END}'
             GROUP BY 1
         ),
@@ -321,12 +329,11 @@ def q_employer_stoploss(w):
 
 
 def q_employer_monthly(w):
-    """CY2009 monthly claims for enrolled members (aggregate stop-loss volatility)."""
+    """CY2009 monthly claims, full population (aggregate stop-loss volatility)."""
     return run_sql(w, f"""
         SELECT date_format(h.srv_strt_dt, 'yyyy-MM') AS month,
                ROUND(SUM(h.clm_allowed_amt)) AS claims
         FROM {TBL}.claim_header h
-        LEFT SEMI JOIN {TBL}.member m ON h.DESYNPUF_ID = m.DESYNPUF_ID
         WHERE h.srv_strt_dt BETWEEN DATE'{YEAR_START}' AND DATE'{YEAR_END}'
         GROUP BY 1 ORDER BY 1
     """)

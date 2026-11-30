@@ -71,7 +71,7 @@ PYTHONPATH=backend .venv/bin/python -m pytest tests
 ## Employer Group view (self-insured proposal)
 
 The plan's pitch to a self-insured employer, treating the whole book
-(2.14M enrolled lives) as **one employer**. Each offering can be toggled
+(2.29M covered lives, including ~145K claimants with no demographic record) as **one employer**. Each offering can be toggled
 and configured, gets a data-driven **Recommended / Not recommended**
 badge, and rolls into a live total plan cost PMPM:
 

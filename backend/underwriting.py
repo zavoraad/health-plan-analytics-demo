@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Iterable
 
-AGE_BANDS = ["<65", "65-69", "70-74", "75-79", "80-84", "85+"]
+AGE_BANDS = ["<65", "65-69", "70-74", "75-79", "80-84", "85+", "Unknown"]
 SEX_LABEL = {"1": "male", "2": "female"}
 TIER_LABEL = {1: "< 0.5", 2: "0.5 – 1", 3: "1 – 2", 4: "2 – 5", 5: "5 – 10", 6: "10+"}
 EXPERIENCE_MONTHS = 12  # calendar-year 2009 experience period
@@ -47,7 +47,8 @@ def rating_factors(cells: list[dict]) -> dict:
     age_curve = [
         {"band": b,
          **{s: factor(*by_band_sex[(b, s)]) for s in ("male", "female") if (b, s) in by_band_sex}}
-        for b in AGE_BANDS if b in by_band
+        for b in AGE_BANDS
+        if any((b, s) in by_band_sex for s in ("male", "female"))
     ]
     age_table = [
         {"band": b, "members": int(by_band[b][0]),

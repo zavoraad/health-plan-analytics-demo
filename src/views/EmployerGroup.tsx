@@ -119,7 +119,7 @@ function Configurator({
       </div>
 
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-        <Stat label="Covered Lives" value={d.lives.toLocaleString()} note="Enrolled members, CY2009" />
+        <Stat label="Covered Lives" value={d.lives.toLocaleString()} note="Incl. claimants with no demographic record" />
         <Stat
           label="Annual Medical Claims"
           value={`$${(d.annualClaims / 1e9).toFixed(2)}B`}

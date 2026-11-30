@@ -132,7 +132,7 @@ export default function Underwriting() {
           <p className="mt-3 text-[11px] leading-snug text-slate">
             Factors are relative to the plan average. ESRD members cost{" "}
             {data ? `${x(data.esrd.factor)} non-ESRD members (${usd(data.esrd.pmpm)} vs ${usd(data.esrd.nonPmpm)} PMPM)` : "—"}
-            . Under 65 = Medicare via disability / ESRD.
+            . Under 65 = Medicare via disability / ESRD. Unknown = claimants with no demographic record.
           </p>
         </ChartCard>
       </div>
