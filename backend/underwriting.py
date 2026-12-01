@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Iterable
 
-AGE_BANDS = ["<65", "65-69", "70-74", "75-79", "80-84", "85+"]
+AGE_BANDS = ["<65", "65-69", "70-74", "75-79", "80-84", "85+", "Unknown"]
 SEX_LABEL = {"1": "male", "2": "female"}
 TIER_LABEL = {1: "< 0.5", 2: "0.5 – 1", 3: "1 – 2", 4: "2 – 5", 5: "5 – 10", 6: "10+"}
 EXPERIENCE_MONTHS = 12  # calendar-year 2009 experience period
@@ -47,7 +47,8 @@ def rating_factors(cells: list[dict]) -> dict:
     age_curve = [
         {"band": b,
          **{s: factor(*by_band_sex[(b, s)]) for s in ("male", "female") if (b, s) in by_band_sex}}
-        for b in AGE_BANDS if b in by_band
+        for b in AGE_BANDS
+        if any((b, s) in by_band_sex for s in ("male", "female"))
     ]
     age_table = [
         {"band": b, "members": int(by_band[b][0]),
@@ -105,5 +106,24 @@ def risk_mix(tiers: list[dict]) -> dict:
     return {"tiers": rows, "avgScore": round(avg, 2)}
 
 
-def summarize(cells: list[dict], tiers: list[dict]) -> dict:
-    return {**rating_factors(cells), "pareto": pareto(cells), "risk": risk_mix(tiers)}
+COHORT_ORDER = ["cancer", "ckd", "chf", "copd", "diabetes", "cad",
+                "behavioral", "asthma", "hypertension", "none"]
+
+
+def cohorts(rows: list[dict]) -> list[dict]:
+    """Mutually exclusive disease cohorts with their CY2009 cost."""
+    n = sum(float(r["members"]) for r in rows)
+    total = sum(float(r["allowed"]) for r in rows) or 1.0
+    by = {r["cohort"]: r for r in rows}
+    return [
+        {"id": c, "members": int(by[c]["members"]),
+         "prevalence": round(float(by[c]["members"]) / n * 100, 2) if n else 0.0,
+         "pmpm": round(_pmpm(float(by[c]["allowed"]), float(by[c]["members"])), 2),
+         "costShare": round(float(by[c]["allowed"]) / total * 100, 1)}
+        for c in COHORT_ORDER if c in by
+    ]
+
+
+def summarize(cells: list[dict], tiers: list[dict], cohort_rows: list[dict]) -> dict:
+    return {**rating_factors(cells), "pareto": pareto(cells), "risk": risk_mix(tiers),
+            "cohorts": cohorts(cohort_rows)}

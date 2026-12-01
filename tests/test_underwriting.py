@@ -53,3 +53,22 @@ def test_risk_mix_shares_sum_to_100_and_order_by_tier():
     assert [t["tier"] for t in r["tiers"]] == ["< 0.5", "10+"]
     assert sum(t["costShare"] for t in r["tiers"]) == 100.0
     assert r["avgScore"] == round((12.0 * 10 + 0.2 * 90) / 100, 2)
+
+
+def test_cohorts_follow_acuity_order_and_shares_sum_to_100():
+    rows = [{"cohort": "none", "members": 80, "allowed": 96_000},
+            {"cohort": "chf", "members": 20, "allowed": 144_000}]
+    c = u.cohorts(rows)
+    assert [r["id"] for r in c] == ["chf", "none"]
+    assert c[0]["pmpm"] == 600.0 and c[1]["pmpm"] == 100.0
+    assert sum(r["costShare"] for r in c) == 100.0
+    assert sum(r["prevalence"] for r in c) == 100.0
+
+
+def test_unknown_demographics_count_as_lives_but_stay_off_the_age_sex_curve():
+    cells = CELLS + [cell("Unknown", "U", "0", 5, 100, 120_000)]
+    r = u.rating_factors(cells)
+    assert r["members"] == 500
+    assert [t["band"] for t in r["ageTable"]][-1] == "Unknown"
+    assert "Unknown" not in [c["band"] for c in r["ageCurve"]]
+    assert set(r["sexFactors"]) == {"male", "female"}

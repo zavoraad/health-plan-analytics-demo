@@ -1,7 +1,7 @@
 # Meridian Health Plan — Analytics Demo
 
 A health-plan analytics dashboard (**Utilization**, **Costs**, **Quality**,
-**Underwriting**)
+**Underwriting**, **Employer Group**)
 backed by **live claims data** in `hls_healthcare.aaron_zavora_claims_demo`
 (CMS DE-SynPUF Medicare claims), with an **Ask Genie** panel wired to a
 Databricks Genie Space.
@@ -12,9 +12,10 @@ Databricks Genie Space.
 React (Vite + TS + Recharts)        FastAPI backend
   src/                                backend/
     App.tsx          KPI strip + views   main.py    # /api/* endpoints + Genie proxy
-    views/*.tsx      5 dashboard views    db.py      # cached AGGREGATE queries
+    views/*.tsx      6 dashboard views    db.py      # cached AGGREGATE queries
     components/*     Sidebar/Header/...    genie.py   # Genie Space client
                                           underwriting.py # pure rating roll-ups
+                                          employer.py     # self-insured roll-ups
     lib/api.ts       typed API client
     lib/useApi.ts    fetch hook
         │  /api proxy (vite.config.ts → :8800)  │
@@ -47,14 +48,45 @@ Experience-rated pricing built from the claims data:
   age factor), plus an ESRD row.
 - **Age/Sex Rating Curve**, **Risk Tier Mix**, and **Cost Concentration**
   (Pareto of CY2009 spend, plus the share of members with no claims).
+- **Care Management by Disease Cohort:** 9 chronic cohorts + no-chronic,
+  from claims (>= 2 CY2009 claims with the condition as primary dx; each
+  member assigned to one cohort by acuity so savings never double count).
+  Per-program engagement %, cost per engaged member per month and cost
+  reduction % are editable; investment, savings and ROI roll up, and the
+  net PMPM flows into the Rate Build.
+- **Commercial Plan Offerings:** HMO, EPO, POS, PPO and HDHP/HSA priced
+  from the projected claims: allowed × utilization factor × unit-cost
+  factor × actuarial value ÷ target loss ratio, with the member
+  cost share shown. Factors are editable assumptions relative to a PPO.
 
-All of it comes from one cached aggregate scan (`db.underwriting_cells`,
-~2.4K rows) and the small `member_risk_score` roll-up. The math lives in
+Data comes from cached aggregate scans (`db.underwriting_cells`, ~2.4K
+rows; `db.disease_cohorts`, 10 rows) and the small `member_risk_score`
+roll-up. The math lives in
 `backend/underwriting.py` as pure functions:
 
 ```bash
 PYTHONPATH=backend .venv/bin/python -m pytest tests
 ```
+
+## Employer Group view (self-insured proposal)
+
+The plan's pitch to a self-insured employer, treating the whole book
+(2.29M covered lives, including ~145K claimants with no demographic record) as **one employer**. Each offering can be toggled
+and configured, gets a data-driven **Recommended / Not recommended**
+badge, and rolls into a live total plan cost PMPM:
+
+| Offering | Real data behind it | Assumptions (sliders) |
+|---|---|---|
+| ASO | claims volume | admin fee |
+| Provider network access | allowed $ (already at network rates) | discount off billed, access fee |
+| Specific stop-loss | per-member CY2009 claims → claimants and expected recoveries at $25K–$150K; recommends the lowest deductible with recoveries <= 1% of claims | premium load |
+| Aggregate stop-loss | monthly claims volatility → chance of hitting the corridor | corridor, premium |
+| PBM | (no pharmacy claims in source) | Rx PMPM, savings %, fee |
+| Care navigation & virtual care | `cost_percentile_reference`: excess cost at providers above national p75 vs median (27.8% of spend) | capture %, fee |
+| Analytics & cost tools | — | platform fee |
+
+Math: `backend/employer.py` (data roll-ups) and
+`src/lib/employerProducts.ts` (pricing + recommendations), both pure.
 
 ## Run locally
 

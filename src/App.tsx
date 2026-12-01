@@ -6,6 +6,7 @@ import Sidebar from "./components/Sidebar";
 import { api } from "./lib/api";
 import { useApi } from "./lib/useApi";
 import Costs from "./views/Costs";
+import EmployerGroup from "./views/EmployerGroup";
 import Overview from "./views/Overview";
 import Quality from "./views/Quality";
 import Underwriting from "./views/Underwriting";
@@ -16,7 +17,8 @@ export type View =
   | "utilization"
   | "costs"
   | "quality"
-  | "underwriting";
+  | "underwriting"
+  | "employer";
 
 const TITLES: Record<View, string> = {
   overview: "Plan Overview",
@@ -24,6 +26,7 @@ const TITLES: Record<View, string> = {
   costs: "Costs",
   quality: "Quality",
   underwriting: "Underwriting",
+  employer: "Employer Group · Self-Insured Proposal",
 };
 
 export default function App() {
@@ -61,6 +64,7 @@ export default function App() {
           {view === "costs" && <Costs />}
           {view === "quality" && <Quality />}
           {view === "underwriting" && <Underwriting />}
+          {view === "employer" && <EmployerGroup />}
         </main>
       </div>
 

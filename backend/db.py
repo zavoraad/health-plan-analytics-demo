@@ -113,8 +113,14 @@ def cached(key: str, producer: Callable[[], Any]) -> Any:
 
 
 # --- Aggregate queries (each takes the viewer's WorkspaceClient) -----------
+# The covered population is everyone in `member` PLUS anyone with a claim,
+# even with no demographic record (~145K IDs). Those people count as lives
+# and their claims are kept; they land in an 'Unknown' age/sex bucket.
+POPULATION = f"SELECT DESYNPUF_ID FROM {TBL}.member UNION SELECT DESYNPUF_ID FROM {TBL}.claim_header"
+
+
 def q_members(w):
-    return int(run_sql(w, f"SELECT COUNT(*) AS n FROM {TBL}.member")[0]["n"])
+    return int(run_sql(w, f"SELECT COUNT(*) AS n FROM ({POPULATION})")[0]["n"])
 
 
 def q_monthly_by_src(w):
@@ -199,7 +205,8 @@ def q_alos_monthly(w):
 
 
 AGE_BAND_CASE = """
-CASE WHEN age < 65 THEN '<65'
+CASE WHEN age IS NULL THEN 'Unknown'
+     WHEN age < 65 THEN '<65'
      WHEN age < 70 THEN '65-69'
      WHEN age < 75 THEN '70-74'
      WHEN age < 80 THEN '75-79'
@@ -211,7 +218,8 @@ CASE WHEN age < 65 THEN '<65'
 def q_underwriting_cells(w):
     """One scan feeding the whole Underwriting view.
 
-    Per-member 2009 allowed $ (members with no claims count as $0), ranked into
+    Per-member 2009 allowed $ over the full population (no claims = $0; no
+    demographic record = Unknown age/sex), ranked into
     cost percentiles, then collapsed to (age_band, sex, esrd, pct) cells —
     ~2.4K rows. Python rolls these up into rating factors and the Pareto curve.
     """
@@ -223,11 +231,13 @@ def q_underwriting_cells(w):
             GROUP BY 1
         ),
         m AS (
-            SELECT 2009 - CAST(substr(m.birth_dt, 1, 4) AS INT) AS age,
-                   m.sex_ident_cd AS sex,
+            SELECT 2009 - TRY_CAST(substr(m.birth_dt, 1, 4) AS INT) AS age,
+                   COALESCE(m.sex_ident_cd, 'U') AS sex,
                    CASE WHEN m.ESRD_IND = 'Y' THEN 1 ELSE 0 END AS esrd,
                    COALESCE(s.amt, 0) AS amt
-            FROM {TBL}.member m LEFT JOIN spend s USING (DESYNPUF_ID)
+            FROM ({POPULATION}) p
+            LEFT JOIN {TBL}.member m USING (DESYNPUF_ID)
+            LEFT JOIN spend s USING (DESYNPUF_ID)
         ),
         r AS (SELECT *, NTILE(100) OVER (ORDER BY amt DESC) AS pct FROM m)
         SELECT {AGE_BAND_CASE} AS age_band, sex, esrd, pct,
@@ -253,6 +263,96 @@ def q_risk_tiers(w):
     """)
 
 
+# Chronic-condition cohorts for care management. A member qualifies with >= 2
+# CY2009 claims carrying the condition as PRIMARY dx (HEDIS-style), then is
+# assigned to ONE cohort by acuity hierarchy (first match wins), so cohort
+# savings never double count. Order matters.
+COHORT_RULES = [
+    ("cancer", "TRY_CAST(substr(dx,1,3) AS INT) BETWEEN 140 AND 208"),
+    ("ckd", "dx LIKE '585%'"),
+    ("chf", "dx LIKE '428%'"),
+    ("copd", "substr(dx,1,3) IN ('491','492','496')"),
+    ("diabetes", "dx LIKE '250%'"),
+    ("cad", "substr(dx,1,3) IN ('410','411','412','413','414')"),
+    ("behavioral", "substr(dx,1,3) IN ('296','300','309','311')"),
+    ("asthma", "dx LIKE '493%'"),
+    ("hypertension", "substr(dx,1,3) IN ('401','402','403','404','405')"),
+]
+
+
+def q_disease_cohorts(w):
+    counts = ",\n               ".join(f"COUNT_IF({cond}) AS {name}" for name, cond in COHORT_RULES)
+    case = " ".join(f"WHEN {name} >= 2 THEN '{name}'" for name, _ in COHORT_RULES)
+    return run_sql(w, f"""
+        WITH c AS (
+            SELECT h.DESYNPUF_ID, h.clm_allowed_amt AS amt, h.ICD9_DGNS_CDS[0] AS dx
+            FROM {TBL}.claim_header h
+            WHERE h.srv_strt_dt BETWEEN DATE'{YEAR_START}' AND DATE'{YEAR_END}'
+        ),
+        f AS (
+            SELECT DESYNPUF_ID, SUM(amt) AS amt,
+               {counts}
+            FROM c GROUP BY 1
+        ),
+        m AS (
+            SELECT p.DESYNPUF_ID, f.* EXCEPT (DESYNPUF_ID)
+            FROM ({POPULATION}) p LEFT JOIN f USING (DESYNPUF_ID)
+        )
+        SELECT CASE {case} ELSE 'none' END AS cohort,
+               COUNT(*) AS members, ROUND(SUM(COALESCE(amt, 0))) AS allowed
+        FROM m GROUP BY 1
+    """)
+
+
+# --- Employer group (the whole book as one self-insured employer) ----------
+# Full population (incl. claimants without a demographic record), matching
+# the Underwriting view and the shared member count.
+SPECIFIC_DEDUCTIBLES = (25_000, 50_000, 75_000, 100_000, 125_000, 150_000)
+
+
+def q_employer_stoploss(w):
+    """Specific stop-loss exposure at each deductible, from CY2009 member claims."""
+    deds = ",".join(str(d) for d in SPECIFIC_DEDUCTIBLES)
+    return run_sql(w, f"""
+        WITH s AS (
+            SELECT h.DESYNPUF_ID, SUM(h.clm_allowed_amt) AS amt
+            FROM {TBL}.claim_header h
+            WHERE h.srv_strt_dt BETWEEN DATE'{YEAR_START}' AND DATE'{YEAR_END}'
+            GROUP BY 1
+        ),
+        d AS (SELECT explode(array({deds})) AS ded)
+        SELECT ded, COUNT_IF(amt > ded) AS claimants,
+               ROUND(SUM(GREATEST(amt - ded, 0))) AS excess,
+               ROUND(SUM(amt)) AS total, MAX(amt) AS max_claim
+        FROM s CROSS JOIN d GROUP BY ded ORDER BY ded
+    """)
+
+
+def q_employer_monthly(w):
+    """CY2009 monthly claims, full population (aggregate stop-loss volatility)."""
+    return run_sql(w, f"""
+        SELECT date_format(h.srv_strt_dt, 'yyyy-MM') AS month,
+               ROUND(SUM(h.clm_allowed_amt)) AS claims
+        FROM {TBL}.claim_header h
+        WHERE h.srv_strt_dt BETWEEN DATE'{YEAR_START}' AND DATE'{YEAR_END}'
+        GROUP BY 1 ORDER BY 1
+    """)
+
+
+def q_steerage(w):
+    """Spend above national median at high-cost providers (avg > national p75).
+
+    This is the pool care navigation can steer to median-cost providers.
+    """
+    return run_sql(w, f"""
+        SELECT code_type, ROUND(SUM(provider_total_cost)) AS total,
+               ROUND(SUM(CASE WHEN provider_avg_cost > national_percentile_75
+                              THEN (provider_avg_cost - national_median_cost) * provider_claim_count
+                              ELSE 0 END)) AS steerable
+        FROM {TBL}.cost_percentile_reference GROUP BY 1
+    """)
+
+
 # --- Cached accessors (cache is shared; aggregates are identical per viewer) ---
 def members(w): return cached("members", lambda: q_members(w))
 def monthly_by_src(w): return cached("monthly_by_src", lambda: q_monthly_by_src(w))
@@ -264,3 +364,7 @@ def readmit_monthly(w): return cached("readmit_monthly", lambda: q_readmit_month
 def alos_monthly(w): return cached("alos_monthly", lambda: q_alos_monthly(w))
 def underwriting_cells(w): return cached("underwriting_cells", lambda: q_underwriting_cells(w))
 def risk_tiers(w): return cached("risk_tiers", lambda: q_risk_tiers(w))
+def employer_stoploss(w): return cached("employer_stoploss", lambda: q_employer_stoploss(w))
+def employer_monthly(w): return cached("employer_monthly", lambda: q_employer_monthly(w))
+def steerage(w): return cached("steerage", lambda: q_steerage(w))
+def disease_cohorts(w): return cached("disease_cohorts", lambda: q_disease_cohorts(w))
