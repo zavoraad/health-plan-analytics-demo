@@ -72,6 +72,27 @@ export type Underwriting = {
     tiers: { tier: string; memberShare: number; costShare: number; avgScore: number; members: number }[];
     avgScore: number;
   };
+  cohorts: { id: string; members: number; prevalence: number; pmpm: number; costShare: number }[];
+};
+
+export type Employer = {
+  lives: number;
+  annualClaims: number;
+  pmpm: number;
+  claimantsOver50k: number;
+  claimantsOver100k: number;
+  stopLoss: {
+    annualClaims: number;
+    maxClaim: number;
+    recommendedDeductible: number;
+    tiers: { deductible: number; claimants: number; excess: number; excessPct: number; excessPmpm: number }[];
+  };
+  volatility: {
+    monthly: { month: string; claims: number; pctOfAvg: number }[];
+    monthlyCv: number;
+    annualCv: number;
+  };
+  steerage: { pct: number; byType: { type: string; pct: number }[] };
 };
 
 // --- FWA tab ------------------------------------------------------------
@@ -244,6 +265,7 @@ export const api = {
   costs: () => getJSON<Costs>("/api/costs"),
   quality: () => getJSON<Quality>("/api/quality"),
   underwriting: () => getJSON<Underwriting>("/api/underwriting"),
+  employer: () => getJSON<Employer>("/api/employer"),
 
   // --- FWA tab ---
   dashboard: (rate: RateKind) =>

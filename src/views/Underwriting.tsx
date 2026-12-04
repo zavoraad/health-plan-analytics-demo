@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -13,8 +13,20 @@ import {
   YAxis,
 } from "recharts";
 import ChartCard from "../components/ChartCard";
+import Slider from "../components/Slider";
 import { api, type Underwriting as UW } from "../lib/api";
 import { useApi } from "../lib/useApi";
+import {
+  DEFAULT_PLANS,
+  PROGRAM_INFO,
+  defaultPrograms,
+  evaluateCare,
+  pricePlan,
+  type CareSummary,
+  type Cohort,
+  type PlanDesign,
+  type Program,
+} from "../lib/underwritingModels";
 
 const axis = { fontSize: 12, fill: "#5A7682" };
 const usd = (v: number, digits = 0) =>
@@ -31,18 +43,31 @@ const x = (v: number) => `${v.toFixed(2)}×`;
 type Assumptions = { trend: number; months: number; lossRatio: number };
 const DEFAULTS: Assumptions = { trend: 6, months: 24, lossRatio: 85 };
 
-function rateBuild(experiencePmpm: number, a: Assumptions) {
+// careNetPmpm: book-level care management net savings at CY2009 cost
+// levels; trended alongside claims, then taken off projected claims.
+function rateBuild(experiencePmpm: number, a: Assumptions, careNetPmpm = 0) {
   const trendFactor = Math.pow(1 + a.trend / 100, a.months / 12);
-  const projected = experiencePmpm * trendFactor;
+  const projectedGross = experiencePmpm * trendFactor;
+  const care = careNetPmpm * trendFactor;
+  const projected = projectedGross - care;
   const premium = projected / (a.lossRatio / 100);
-  return { trendFactor, projected, premium, retention: premium - projected };
+  return { trendFactor, projectedGross, care, projected, premium, retention: premium - projected };
 }
 
 export default function Underwriting() {
   const { data, loading, error } = useApi(api.underwriting);
   const [assume, setAssume] = useState<Assumptions>(DEFAULTS);
+  const [programs, setPrograms] = useState<Program[] | null>(null);
+  const [plans, setPlans] = useState<PlanDesign[]>(DEFAULT_PLANS);
+  useEffect(() => {
+    if (data && !programs) setPrograms(defaultPrograms(data.cohorts));
+  }, [data, programs]);
+  const care = useMemo(
+    () => (data && programs ? evaluateCare(data.cohorts, programs, data.members) : null),
+    [data, programs]
+  );
   const err = error ? "Failed to load" : null;
-  const rb = rateBuild(data?.experiencePmpm ?? 0, assume);
+  const rb = rateBuild(data?.experiencePmpm ?? 0, assume, care?.netPmpm ?? 0);
 
   return (
     <div className="flex flex-col gap-5">
@@ -107,7 +132,7 @@ export default function Underwriting() {
           <p className="mt-3 text-[11px] leading-snug text-slate">
             Factors are relative to the plan average. ESRD members cost{" "}
             {data ? `${x(data.esrd.factor)} non-ESRD members (${usd(data.esrd.pmpm)} vs ${usd(data.esrd.nonPmpm)} PMPM)` : "—"}
-            . Under 65 = Medicare via disability / ESRD.
+            . Under 65 = Medicare via disability / ESRD. Unknown = claimants with no demographic record.
           </p>
         </ChartCard>
       </div>
@@ -162,6 +187,24 @@ export default function Underwriting() {
           </p>
         </ChartCard>
       </div>
+
+      {data && programs && care && (
+        <CareManagementCard
+          cohorts={data.cohorts}
+          programs={programs}
+          setPrograms={setPrograms}
+          care={care}
+          lives={data.members}
+        />
+      )}
+
+      <PlanOfferingsCard
+        basePmpm={rb.projected}
+        lossRatio={assume.lossRatio}
+        plans={plans}
+        setPlans={setPlans}
+        loading={loading || !data}
+      />
 
       <ChartCard
         title="Cost Concentration"
@@ -277,7 +320,11 @@ function RateBuildCard({
     ? [
         ["Experience claims PMPM", usd(data.experiencePmpm, 2), "CY2009"],
         ["× Trend factor", rb.trendFactor.toFixed(4), `${assume.trend}%/yr · ${assume.months} mo`],
-        ["= Projected claims PMPM", usd(rb.projected, 2)],
+        ["= Projected claims PMPM", usd(rb.projectedGross, 2)],
+        ...(Math.abs(rb.care) >= 0.005
+          ? [[rb.care >= 0 ? "− Care management net savings" : "+ Care management net cost",
+              usd(Math.abs(rb.care), 2), "see below"] as [string, string, string]]
+          : []),
         ["÷ Target loss ratio", `${assume.lossRatio}%`],
       ]
     : [];
@@ -380,42 +427,301 @@ function RateBuildCard({
   );
 }
 
-function Slider({
-  label,
+const money = (v: number) =>
+  Math.abs(v) >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : `$${(v / 1e6).toFixed(1)}M`;
+
+function NumCell({
   value,
-  min,
-  max,
-  step,
-  fmt,
   onChange,
+  step = 1,
+  min = 0,
+  max,
+  prefix,
+  suffix,
+  label,
 }: {
-  label: string;
   value: number;
-  min: number;
-  max: number;
-  step: number;
-  fmt: (v: number) => string;
   onChange: (v: number) => void;
+  step?: number;
+  min?: number;
+  max?: number;
+  prefix?: string;
+  suffix?: string;
+  label: string;
 }) {
   return (
-    <div>
-      <div className="mb-1 flex items-center justify-between text-xs font-medium text-slate">
-        <span>{label}</span>
-        <span className="font-mono text-navy-900">{fmt(value)}</span>
-      </div>
+    <label className="inline-flex items-center justify-end gap-0.5 font-mono text-navy-900">
+      {prefix && <span className="text-slate">{prefix}</span>}
       <input
-        type="range"
+        type="number"
+        aria-label={label}
+        value={value}
+        step={step}
         min={min}
         max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full accent-lava"
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v)) onChange(Math.max(min, max != null ? Math.min(max, v) : v));
+        }}
+        className="w-16 rounded border border-oat-medium bg-white px-1.5 py-0.5 text-right text-sm focus:border-lava focus:outline-none"
       />
-      <div className="flex justify-between text-[11px] text-slate">
-        <span>{fmt(min)}</span>
-        <span>{fmt(max)}</span>
+      {suffix && <span className="text-slate">{suffix}</span>}
+    </label>
+  );
+}
+
+function CareManagementCard({
+  cohorts,
+  programs,
+  setPrograms,
+  care,
+  lives,
+}: {
+  cohorts: Cohort[];
+  programs: Program[];
+  setPrograms: (p: Program[]) => void;
+  care: CareSummary;
+  lives: number;
+}) {
+  const update = (id: string, patch: Partial<Program>) =>
+    setPrograms(programs.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  const chart = cohorts
+    .filter((c) => programs.find((p) => p.id === c.id)?.on)
+    .map((c) => ({
+      name: PROGRAM_INFO[c.id]?.cohort ?? c.id,
+      investment: Math.round(care.results[c.id].investment / 1e6),
+      savings: Math.round(care.results[c.id].savings / 1e6),
+    }));
+
+  return (
+    <div className="card">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h3 className="text-base font-semibold text-navy-900">Care Management by Disease Cohort</h3>
+          <p className="text-sm text-slate">
+            Choose programs and assumptions; net savings flow into the Rate Build above
+          </p>
+        </div>
+        <div className="flex gap-6 text-right">
+          <div>
+            <div className="text-xs text-slate">Investment</div>
+            <div className="text-xl font-bold text-navy-900">{money(care.investment)}</div>
+          </div>
+          <div>
+            <div className="text-xs text-slate">Gross savings</div>
+            <div className="text-xl font-bold text-green">{money(care.savings)}</div>
+          </div>
+          <div>
+            <div className="text-xs text-slate">ROI</div>
+            <div className={`text-xl font-bold ${care.roi >= 1 ? "text-green" : "text-lava-700"}`}>
+              {care.roi.toFixed(2)}:1
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-slate">Net PMPM</div>
+            <div className={`text-xl font-bold ${care.netPmpm >= 0 ? "text-green" : "text-lava-700"}`}>
+              {care.netPmpm >= 0 ? "−" : "+"}{usd(Math.abs(care.netPmpm), 2)}
+            </div>
+          </div>
+        </div>
       </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[860px] text-sm">
+          <thead>
+            <tr className="border-b border-oat-medium text-left text-xs uppercase tracking-wide text-slate">
+              <th className="py-2 font-medium">Cohort · program</th>
+              <th className="py-2 text-right font-medium">Members</th>
+              <th className="py-2 text-right font-medium">PMPM</th>
+              <th className="py-2 text-right font-medium">Engaged</th>
+              <th className="py-2 text-right font-medium">Cost PEMPM</th>
+              <th className="py-2 text-right font-medium">Cost ↓</th>
+              <th className="py-2 text-right font-medium">Investment</th>
+              <th className="py-2 text-right font-medium">Savings</th>
+              <th className="py-2 text-right font-medium">ROI</th>
+            </tr>
+          </thead>
+          <tbody>
+            {cohorts.map((c) => {
+              const p = programs.find((x) => x.id === c.id)!;
+              const r = care.results[c.id];
+              const info = PROGRAM_INFO[c.id] ?? { cohort: c.id, program: "" };
+              return (
+                <tr key={c.id} className={`border-b border-oat-medium/60 ${p.on ? "" : "opacity-50"}`}>
+                  <td className="py-2">
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={p.on}
+                        onChange={(e) => update(c.id, { on: e.target.checked })}
+                        className="mt-1 accent-lava"
+                      />
+                      <span>
+                        <span className="font-medium text-navy-900">{info.cohort}</span>
+                        <span className="block text-[11px] text-slate">{info.program}</span>
+                      </span>
+                    </label>
+                  </td>
+                  <td className="py-2 text-right font-mono text-slate">
+                    {(c.members / 1000).toFixed(0)}K
+                    <span className="block text-[11px]">{c.prevalence}%</span>
+                  </td>
+                  <td className="py-2 text-right font-mono">{usd(c.pmpm)}</td>
+                  <td className="py-2 text-right">
+                    <NumCell label={`${info.cohort} engagement`} value={p.engagement} max={100} suffix="%"
+                      onChange={(engagement) => update(c.id, { engagement })} />
+                  </td>
+                  <td className="py-2 text-right">
+                    <NumCell label={`${info.cohort} cost`} value={p.cost} step={5} prefix="$"
+                      onChange={(cost) => update(c.id, { cost })} />
+                  </td>
+                  <td className="py-2 text-right">
+                    <NumCell label={`${info.cohort} reduction`} value={p.reduction} step={0.5} max={50} suffix="%"
+                      onChange={(reduction) => update(c.id, { reduction })} />
+                  </td>
+                  <td className="py-2 text-right font-mono">{money(r.investment)}</td>
+                  <td className="py-2 text-right font-mono text-green">{money(r.savings)}</td>
+                  <td className={`py-2 text-right font-mono font-semibold ${r.roi >= 1 ? "text-green" : "text-lava-700"}`}>
+                    {r.roi.toFixed(2)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {chart.length > 0 && (
+        <div className="mt-5">
+          <div className="mb-1 text-xs font-medium text-slate">Annual investment vs savings by selected program ($M)</div>
+          <ResponsiveContainer width="100%" height={240}>
+            <BarChart data={chart}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#EEEDE9" />
+              <XAxis dataKey="name" tick={{ ...axis, fontSize: 11 }} interval={0} />
+              <YAxis tick={axis} tickFormatter={(v) => `$${v}M`} />
+              <Tooltip formatter={(v: number) => `$${v}M`} />
+              <Legend />
+              <Bar dataKey="investment" name="Investment" fill="#5A7682" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="savings" name="Savings" fill="#1CA876" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
+      <p className="mt-3 text-[11px] leading-snug text-slate">
+        Cohorts come from claims data: members with ≥ 2 CY2009 claims with the condition as primary
+        diagnosis, each assigned to one cohort by acuity (cancer → CKD → heart failure → COPD → diabetes →
+        CAD → behavioral → asthma → hypertension), so savings never double count. Engagement, program cost
+        (per engaged member per month) and cost reduction are illustrative assumptions; ROI = savings ÷
+        investment over {lives.toLocaleString()} lives.
+      </p>
     </div>
+  );
+}
+
+function PlanOfferingsCard({
+  basePmpm,
+  lossRatio,
+  plans,
+  setPlans,
+  loading,
+}: {
+  basePmpm: number;
+  lossRatio: number;
+  plans: PlanDesign[];
+  setPlans: (p: PlanDesign[]) => void;
+  loading: boolean;
+}) {
+  const update = (id: string, patch: Partial<PlanDesign>) =>
+    setPlans(plans.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  const priced = plans.map((p) => ({ plan: p, price: pricePlan(basePmpm, p, lossRatio) }));
+  const ppo = priced.find((x) => x.plan.id === "ppo")?.price.premium ?? 0;
+  const chart = priced.map(({ plan, price }) => ({
+    name: plan.name,
+    premium: Number(price.premium.toFixed(2)),
+    member: Number(price.memberCost.toFixed(2)),
+  }));
+
+  return (
+    <ChartCard
+      title="Commercial Plan Offerings"
+      subtitle="Premium by plan design, built from the projected claims above (after care management)"
+      loading={loading}
+    >
+      <div className="grid grid-cols-1 gap-6 2xl:grid-cols-5">
+        <div className="overflow-x-auto 2xl:col-span-3">
+          <table className="w-full min-w-[640px] text-sm">
+            <thead>
+              <tr className="border-b border-oat-medium text-left text-xs uppercase tracking-wide text-slate">
+                <th className="py-2 font-medium">Plan</th>
+                <th className="py-2 text-right font-medium">Util.</th>
+                <th className="py-2 text-right font-medium">Unit cost</th>
+                <th className="py-2 text-right font-medium">AV</th>
+                <th className="py-2 text-right font-medium">Premium</th>
+                <th className="py-2 text-right font-medium">vs PPO</th>
+                <th className="py-2 text-right font-medium">Member OOP</th>
+              </tr>
+            </thead>
+            <tbody>
+              {priced.map(({ plan, price }) => {
+                const diff = ppo ? (price.premium / ppo - 1) * 100 : 0;
+                return (
+                  <tr key={plan.id} className="border-b border-oat-medium/60">
+                    <td className="py-2 pr-2">
+                      <span className="font-semibold text-navy-900">{plan.name}</span>
+                      <span className="block text-[11px] text-slate">{plan.features}</span>
+                    </td>
+                    <td className="py-2 text-right">
+                      <NumCell label={`${plan.name} utilization factor`} value={plan.utilization} step={0.01} max={1.5}
+                        onChange={(utilization) => update(plan.id, { utilization })} />
+                    </td>
+                    <td className="py-2 text-right">
+                      <NumCell label={`${plan.name} unit cost factor`} value={plan.unitCost} step={0.01} max={1.5}
+                        onChange={(unitCost) => update(plan.id, { unitCost })} />
+                    </td>
+                    <td className="py-2 text-right">
+                      <NumCell label={`${plan.name} actuarial value`} value={plan.av} min={50} max={100} suffix="%"
+                        onChange={(av) => update(plan.id, { av })} />
+                    </td>
+                    <td className="py-2 text-right font-mono font-semibold text-navy-900">{usd(price.premium, 2)}</td>
+                    <td className={`py-2 text-right font-mono ${diff <= 0 ? "text-green" : "text-lava-700"}`}>
+                      {plan.id === "ppo" ? "—" : `${diff > 0 ? "+" : ""}${diff.toFixed(1)}%`}
+                    </td>
+                    <td className="py-2 text-right font-mono text-slate">{usd(price.memberCost, 2)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <button
+            onClick={() => setPlans(DEFAULT_PLANS)}
+            className="mt-2 text-xs font-medium text-slate underline-offset-2 hover:text-navy-900 hover:underline"
+          >
+            Reset plan factors
+          </button>
+        </div>
+        <div className="2xl:col-span-2">
+          <div className="mb-1 text-xs font-medium text-slate">Total cost PMPM: plan premium + member cost share</div>
+          <ResponsiveContainer width="100%" height={260}>
+            <BarChart data={chart}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#EEEDE9" />
+              <XAxis dataKey="name" tick={axis} />
+              <YAxis tick={axis} tickFormatter={(v) => `$${v}`} />
+              <Tooltip formatter={(v: number) => usd(v, 2)} />
+              <Legend />
+              <Bar dataKey="premium" name="Premium" stackId="a" fill="#0E7C86" />
+              <Bar dataKey="member" name="Member cost share" stackId="a" fill="#F2A93B" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+      <p className="mt-3 text-[11px] leading-snug text-slate">
+        Premium = projected allowed PMPM × utilization factor × unit-cost factor × actuarial value ÷ target
+        loss ratio ({lossRatio}%). Factors are relative to a PPO and are illustrative commercial pricing
+        assumptions: HMO/POS referral management lowers utilization, narrow/exclusive networks lower unit
+        cost, and AV sets the plan vs member split (HDHP ≈ bronze/silver). The Rate Build premium above is
+        on a 100% AV (total allowed) basis.
+      </p>
+    </ChartCard>
   );
 }

@@ -24,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import db
+import employer
 import genie
 import underwriting
 
@@ -127,7 +128,7 @@ def kpis(request: Request):
 
     return [
         {"id": "members", "label": "Total Members", "value": f"{n_members:,}",
-         "delta": 0.0, "deltaLabel": "enrolled", "goodDirection": "up"},
+         "delta": 0.0, "deltaLabel": "covered lives", "goodDirection": "up"},
         {"id": "pmpm", "label": "Medical Cost PMPM", "value": f"${pmpm_cur:,.0f}",
          "delta": _pct_change(pmpm_cur, pmpm_prior), "deltaLabel": "vs prior 6 mo", "goodDirection": "down"},
         {"id": "denial", "label": "Claim Denial Rate", "value": f"{dov['rate']:.1f}%",
@@ -239,7 +240,15 @@ def quality(request: Request):
 @app.get("/api/underwriting")
 def underwriting_view(request: Request):
     w = user_client(request)
-    return underwriting.summarize(db.underwriting_cells(w), db.risk_tiers(w))
+    return underwriting.summarize(db.underwriting_cells(w), db.risk_tiers(w),
+                                  db.disease_cohorts(w))
+
+
+@app.get("/api/employer")
+def employer_view(request: Request):
+    w = user_client(request)
+    return employer.summarize(db.members(w), db.employer_stoploss(w),
+                              db.employer_monthly(w), db.steerage(w))
 
 
 # --- FWA tab: shared helpers ---------------------------------------------------

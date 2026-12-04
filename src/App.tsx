@@ -6,6 +6,7 @@ import Sidebar from "./components/Sidebar";
 import { api } from "./lib/api";
 import { useApi } from "./lib/useApi";
 import Costs from "./views/Costs";
+import EmployerGroup from "./views/EmployerGroup";
 import Fwa from "./views/Fwa";
 import Overview from "./views/Overview";
 import Quality from "./views/Quality";
@@ -18,6 +19,7 @@ export type View =
   | "costs"
   | "quality"
   | "underwriting"
+  | "employer"
   | "fwa";
 // The /mobile shell shows the analytics views only; the FWA workbench is desktop-only.
 export type MobileView = Exclude<View, "fwa">;
@@ -28,6 +30,7 @@ const TITLES: Record<View, string> = {
   costs: "Costs",
   quality: "Quality",
   underwriting: "Underwriting",
+  employer: "Employer Group · Self-Insured Proposal",
   fwa: "Fraud, Waste & Abuse",
 };
 
@@ -71,6 +74,7 @@ export default function App() {
           {view === "costs" && <Costs />}
           {view === "quality" && <Quality />}
           {view === "underwriting" && <Underwriting />}
+          {view === "employer" && <EmployerGroup />}
           {view === "fwa" && <Fwa />}
         </main>
       </div>
