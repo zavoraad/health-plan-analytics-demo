@@ -56,6 +56,24 @@ export type Quality = {
   alosTrend: { month: string; alos: number }[];
 };
 
+export type Underwriting = {
+  members: number;
+  experiencePmpm: number;
+  ageCurve: { band: string; male?: number; female?: number }[];
+  ageTable: { band: string; members: number; pmpm: number; factor: number }[];
+  sexFactors: { male?: number; female?: number };
+  esrd: { members: number; share: number; pmpm: number; nonPmpm: number; factor: number };
+  pareto: {
+    curve: { pct: number; members: number; spend: number }[];
+    marks: { top: number; spend: number }[];
+    zeroClaimShare: number;
+  };
+  risk: {
+    tiers: { tier: string; memberShare: number; costShare: number; avgScore: number; members: number }[];
+    avgScore: number;
+  };
+};
+
 // --- FWA tab ------------------------------------------------------------
 
 export type RateKind = "drg" | "procedure";
@@ -225,6 +243,7 @@ export const api = {
   utilization: () => getJSON<Utilization>("/api/utilization"),
   costs: () => getJSON<Costs>("/api/costs"),
   quality: () => getJSON<Quality>("/api/quality"),
+  underwriting: () => getJSON<Underwriting>("/api/underwriting"),
 
   // --- FWA tab ---
   dashboard: (rate: RateKind) =>

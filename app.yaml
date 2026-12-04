@@ -7,7 +7,7 @@ env:
     value: "backend"
   # Warehouse that runs the aggregate queries.
   - name: DATABRICKS_WAREHOUSE_ID
-    value: "9d8a677b3c55b8a7"
+    value: "6674ed0664e1e8a3"
   # Genie Space backing the Ask Genie panel.
   - name: GENIE_SPACE_ID
     value: "01f117dad52a14098f4f6b2153480c07"

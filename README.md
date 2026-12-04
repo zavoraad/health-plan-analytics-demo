@@ -1,6 +1,7 @@
 # Meridian Health Plan — Analytics Demo
 
-A health-plan analytics dashboard (**Utilization**, **Costs**, **Quality**)
+A health-plan analytics dashboard (**Utilization**, **Costs**, **Quality**,
+**Underwriting**, **Fraud, Waste & Abuse**)
 backed by **live claims data** in `hls_healthcare.aaron_zavora_claims_demo`
 (CMS DE-SynPUF Medicare claims), with an **Ask Genie** panel wired to a
 Databricks Genie Space.
@@ -11,8 +12,9 @@ Databricks Genie Space.
 React (Vite + TS + Recharts)        FastAPI backend
   src/                                backend/
     App.tsx          KPI strip + views   main.py    # /api/* endpoints + Genie proxy
-    views/*.tsx      4 dashboard views    db.py      # cached AGGREGATE queries
+    views/*.tsx      5 dashboard views    db.py      # cached AGGREGATE queries
     components/*     Sidebar/Header/...    genie.py   # Genie Space client
+                                          underwriting.py # pure rating roll-ups
     lib/api.ts       typed API client
     lib/useApi.ts    fetch hook
         │  /api proxy (vite.config.ts → :8800)  │
@@ -32,6 +34,45 @@ dashboard renders instantly without re-hitting the warehouse.
 The dashboard anchors on the **last 6 clean months (Jul–Dec 2009)**. Later 2010
 months taper off due to synthetic claims runout, so 2009 H2 is "current" and
 2009 H1 is the comparison period for KPI deltas.
+
+## Underwriting view
+
+Experience-rated pricing built from the claims data:
+
+- **Rate Build:** experience claims PMPM × `(1 + trend)^(months/12)` ÷ target
+  loss ratio = required premium PMPM. Defaults: 6% trend, 24 months (CY2009
+  experience midpoint → CY2011 rating-year midpoint), 85% loss ratio (the MA
+  minimum MLR).
+- **Age Rating Table:** indicated premium per age band (required premium ×
+  age factor), plus an ESRD row.
+- **Age/Sex Rating Curve**, **Risk Tier Mix**, and **Cost Concentration**
+  (Pareto of CY2009 spend, plus the share of members with no claims).
+
+All of it comes from one cached aggregate scan (`db.underwriting_cells`,
+~2.4K rows) and the small `member_risk_score` roll-up. The math lives in
+`backend/underwriting.py` as pure functions:
+
+```bash
+PYTHONPATH=backend .venv/bin/python -m pytest tests
+```
+
+## Fraud, Waste & Abuse tab
+
+One top-level tab with two sub-pages (`src/views/Fwa.tsx`):
+
+- **FWA Dashboard** (`FwaDashboard.tsx`, `GET /api/dashboard?rate=`): plan-wide
+  cost outliers. Every figure comes from `cost_percentile_reference`. An
+  "outlier" is a provider whose own average cost for a code exceeds the national
+  benchmark for that code; it is a screening signal, not a modelled fraud score.
+  Risk tiers cut the claim-weighted peer ratio at 1.55 (High, about the top 5%)
+  and 1.23 (Medium).
+- **SIU Workbench** (`FwaSiu.tsx`, `GET /api/siu/*`): drill into one provider's
+  codes, claims, member panel and risk mix, with a deterministic analysis
+  summary, a draft peer-variance letter, and provider-scoped Genie chat.
+  "Investigate" on the dashboard opens the workbench with that provider loaded.
+
+The benchmark basis (DRG vs. procedure rate) is shared across both sub-pages.
+The FWA tab is desktop-only; `/mobile` shows the analytics views.
 
 ## Run locally
 
@@ -61,6 +102,10 @@ npm run dev   # http://localhost:5173  (proxies /api → :8800)
 | **Pharmacy cost bucket** | ➖ Not in source (medical claims only) — cost mix is IP/OP/Professional |
 | **MLR KPI** | ↪️ Replaced with **Claim Denial Rate** — true MLR needs premium/enrollment data not in this catalog |
 | **MLR (Overview)** | ➕ Interactive card: `(Premium − Costs) ÷ Premium × 100`, with premium set by a $400–$800 slider (assumption — no premium in source); Costs is the real medical PMPM |
+| Underwriting — rate build | ✅ Real experience PMPM (CY2009 allowed ÷ all members ÷ 12); trend, projection period and target loss ratio are slider assumptions |
+| Underwriting — age/sex & ESRD factors | ✅ Real — CY2009 PMPM by age band (from `member.birth_dt`), sex, `ESRD_IND`, relative to plan average |
+| Underwriting — risk tiers | ✅ Real — `member_risk_score` bands. Note `risk_score` = member allowed ÷ population median ($7,750): a retrospective cost index, **not** HCC/RAF |
+| Underwriting — cost concentration | ✅ Real — cumulative CY2009 spend by member cost percentile |
 | **HEDIS / CMS Star** | ↪️ Quality view uses **claims-integrity** metrics (denials, readmissions, ALOS) — no HEDIS/Star tables in source |
 
 > To restore a true **MLR** or **HEDIS/Star** view, point me at a premium/
@@ -68,8 +113,14 @@ npm run dev   # http://localhost:5173  (proxies /api → :8800)
 
 ## Deployed Databricks App
 
-Live at **health-plan-analytics-demo** in `e2-demo-field-eng`:
-https://health-plan-analytics-demo-1444828305810485.aws.databricksapps.com
+Live in `e2-demo-field-eng`:
+- **health-plan-analytics-v2** (all tabs, including Underwriting and FWA):
+  https://health-plan-analytics-v2-1444828305810485.aws.databricksapps.com
+- **health-plan-analytics-demo** (original analytics views):
+  https://health-plan-analytics-demo-1444828305810485.aws.databricksapps.com
+
+Queries run on the `genie-hls-claims-shared-DO-NOT-DELETE` warehouse
+(`6674ed0664e1e8a3`), the same one the Genie space uses.
 
 ### Auth — on-behalf-of-user
 The app runs every query with the **viewer's own identity** via the forwarded

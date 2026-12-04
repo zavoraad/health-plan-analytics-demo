@@ -9,9 +9,16 @@ import Costs from "./views/Costs";
 import Fwa from "./views/Fwa";
 import Overview from "./views/Overview";
 import Quality from "./views/Quality";
+import Underwriting from "./views/Underwriting";
 import Utilization from "./views/Utilization";
 
-export type View = "overview" | "utilization" | "costs" | "quality" | "fwa";
+export type View =
+  | "overview"
+  | "utilization"
+  | "costs"
+  | "quality"
+  | "underwriting"
+  | "fwa";
 // The /mobile shell shows the analytics views only; the FWA workbench is desktop-only.
 export type MobileView = Exclude<View, "fwa">;
 
@@ -20,6 +27,7 @@ const TITLES: Record<View, string> = {
   utilization: "Utilization",
   costs: "Costs",
   quality: "Quality",
+  underwriting: "Underwriting",
   fwa: "Fraud, Waste & Abuse",
 };
 
@@ -62,6 +70,7 @@ export default function App() {
           {view === "utilization" && <Utilization />}
           {view === "costs" && <Costs />}
           {view === "quality" && <Quality />}
+          {view === "underwriting" && <Underwriting />}
           {view === "fwa" && <Fwa />}
         </main>
       </div>
