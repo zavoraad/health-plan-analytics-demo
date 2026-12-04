@@ -13,15 +13,35 @@ SPACE_ID = os.getenv("GENIE_SPACE_ID", "01f117dad52a14098f4f6b2153480c07")
 
 
 def _extract_table(w, conversation_id: str, message_id: str) -> dict | None:
+    """Pull the result grid for a Genie message.
+
+    Genie's get_message_query_result often returns a manifest with a non-zero
+    row_count but `result.data_array = None` — the rows sit in a chunk that the
+    Genie response doesn't inline. Re-reading the statement by id via the
+    Statement Execution API returns the data, so fall back to that whenever the
+    inline array is empty.
+    """
     try:
         res = w.genie.get_message_query_result(SPACE_ID, conversation_id, message_id)
     except Exception:
         return None
+
     sr = getattr(res, "statement_response", None)
-    if not sr or not sr.manifest or not sr.result:
+    if not sr or not sr.manifest:
         return None
+
     cols = [c.name for c in sr.manifest.schema.columns]
-    rows = sr.result.data_array or []
+    rows = (sr.result.data_array if sr.result else None) or []
+
+    if not rows and sr.statement_id:
+        try:
+            st = w.statement_execution.get_statement(sr.statement_id)
+            rows = (st.result.data_array if st.result else None) or []
+        except Exception:
+            rows = []
+
+    if not rows:
+        return None
     return {"columns": cols, "rows": rows[:100]}
 
 

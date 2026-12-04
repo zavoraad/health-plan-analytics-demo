@@ -6,16 +6,20 @@ import MobileNav from "./components/MobileNav";
 import { api } from "./lib/api";
 import { useApi } from "./lib/useApi";
 import Costs from "./views/Costs";
+import EmployerGroup from "./views/EmployerGroup";
 import Overview from "./views/Overview";
 import Quality from "./views/Quality";
+import Underwriting from "./views/Underwriting";
 import Utilization from "./views/Utilization";
-import type { View } from "./App";
+import type { MobileView as View } from "./App";
 
 const TITLES: Record<View, string> = {
   overview: "Plan Overview",
   utilization: "Utilization",
   costs: "Costs",
   quality: "Quality",
+  underwriting: "Underwriting",
+  employer: "Employer Group",
 };
 
 // Phone-optimized shell served at /mobile. Reuses the same data views as the
@@ -76,6 +80,8 @@ export default function MobileApp() {
         {view === "utilization" && <Utilization />}
         {view === "costs" && <Costs />}
         {view === "quality" && <Quality />}
+        {view === "underwriting" && <Underwriting />}
+        {view === "employer" && <EmployerGroup />}
       </main>
 
       <MobileNav view={view} setView={setView} />

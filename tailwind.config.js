@@ -4,7 +4,7 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Databricks brand palette
+        // Databricks brand palette (app chrome + analytics views)
         lava: {
           DEFAULT: "#FF3621",
           600: "#FF3621",
@@ -24,10 +24,33 @@ export default {
         amber: "#F2A93B",
         green: "#1CA876",
         slate: "#5A7682",
+
+        // FWA tab tokens (Fraud, Waste & Abuse dashboard + SIU workbench)
+        ink: "#1A2035", // headings, primary text
+        muted: "#5A6474", // labels, secondary text
+        canvas: "#F4F6F9", // inset panels / table stripes
+        rail: {
+          from: "#0D1B2A",
+          to: "#1A2A4A",
+          accent: "#4FC3F7", // focus / active accents
+        },
+        risk: {
+          high: "#C62828",
+          med: "#E65100",
+          low: "#2E7D32",
+        },
+        brand: {
+          blue: "#1565C0",
+          teal: "#00838F",
+          purple: "#6A1B9A",
+        },
       },
       fontFamily: {
         sans: ["DM Sans", "system-ui", "sans-serif"],
         mono: ["DM Mono", "monospace"],
+      },
+      borderRadius: {
+        card: "16px",
       },
     },
   },
