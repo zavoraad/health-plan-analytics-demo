@@ -3,6 +3,7 @@ import {
   DollarSign,
   HeartPulse,
   LayoutDashboard,
+  ShieldAlert,
   Sparkles,
 } from "lucide-react";
 import type { View } from "../App";
@@ -12,6 +13,7 @@ const NAV: { id: View; label: string; icon: typeof Activity }[] = [
   { id: "utilization", label: "Utilization", icon: Activity },
   { id: "costs", label: "Costs", icon: DollarSign },
   { id: "quality", label: "Quality", icon: HeartPulse },
+  { id: "fwa", label: "Fraud, Waste & Abuse", icon: ShieldAlert },
 ];
 
 export default function Sidebar({

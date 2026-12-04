@@ -4,7 +4,7 @@ import {
   HeartPulse,
   LayoutDashboard,
 } from "lucide-react";
-import type { View } from "../App";
+import type { MobileView as View } from "../App";
 
 const NAV: { id: View; label: string; icon: typeof Activity }[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },

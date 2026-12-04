@@ -9,7 +9,7 @@ import Costs from "./views/Costs";
 import Overview from "./views/Overview";
 import Quality from "./views/Quality";
 import Utilization from "./views/Utilization";
-import type { View } from "./App";
+import type { MobileView as View } from "./App";
 
 const TITLES: Record<View, string> = {
   overview: "Plan Overview",
